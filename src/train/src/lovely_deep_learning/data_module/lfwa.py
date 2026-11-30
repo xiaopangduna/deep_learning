@@ -40,6 +40,8 @@ LFW_SPLIT_NAME = "indices_train_test.mat"
 LFW_VAL_IMAGE_TARGET = 626
 LFW_VAL_SEED = 0
 LFW_CSV_SPLITS = ("train", "val", "test")
+LFW_CLASS_NAME = "head"
+LFW_CLASS_ID = 0
 
 _LABEL_SUFFIXES = {".txt", ".csv", ".tsv", ".json", ".xml"}
 _CHUNK = 1024 * 1024
@@ -191,7 +193,8 @@ def generate_lfwa_csvs(
 ) -> None:
     """从三个 ``.mat`` 写出 40 属性与 73 属性的 ``train`` / ``val`` / ``test`` CSV。
 
-    两套表的 ``path_img`` 和框列相同，属性列分开。40 与 73 有 38 个名字在加上
+    两套表的 ``path_img``、类别和框列相同，属性列分开。每一行的
+    ``class_name`` 是 ``head``，``class_id`` 是 ``0``。40 与 73 有 38 个名字在加上
     ``attr_`` 前缀后会撞车，所以不写进同一个文件。划分用
     ``indices_train_test.mat`` 的图像下标。测试集原样留下。训练集按身份留出
     验证集：身份名字排序后用 ``RandomState(val_seed)`` 打乱，按这个顺序加人，
@@ -431,6 +434,8 @@ def _write_attribute_csv(
     frame = pd.DataFrame(
         {
             "path_img": [paths[i] for i in chosen],
+            "class_name": LFW_CLASS_NAME,
+            "class_id": LFW_CLASS_ID,
             "cx": "0.5",
             "cy": "0.5",
             "w": "1",

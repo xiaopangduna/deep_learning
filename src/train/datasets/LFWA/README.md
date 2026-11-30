@@ -230,8 +230,8 @@ uv run --with h5py python datasets/LFWA/lfwa_attr_to_csv.py --overwrite
 划分用 `indices_train_test.mat` 的图像下标，下标从 1 开始。测试集 6880 张、2989 人，原样写入 `test_40.csv` 和 `test_73.csv`。训练下标里的身份按名字排序，用 `RandomState(0)` 打乱，按这个顺序往验证集加人，加到图像数达到 626 为止。最后加入的那个人会把张数推过 626。这次的结果是训练 5618 张、2457 人，验证 645 张、275 人。同一个人只出现在一个文件里。`.mat` 里没有图的身份编号不写进行。没有属性的 90 张图也不写进行。
 
 ```text
-path_img,cx,cy,w,h,img_w,img_h,attr_5_o_Clock_Shadow,...,attr_Young
-lfw/Aaron_Eckhart/Aaron_Eckhart_0001.jpg,0.5,0.5,1,1,250,250,0,...,1
+path_img,class_name,class_id,cx,cy,w,h,img_w,img_h,attr_5_o_Clock_Shadow,...,attr_Young
+lfw/Aaron_Eckhart/Aaron_Eckhart_0001.jpg,head,0,0.5,0.5,1,1,250,250,0,...,1
 ```
 
-`path_img` 相对 `datasets/LFWA/lfw/`。这些图已经是脸，框是整张图。`img_w`、`img_h` 来自 JPEG。属性列是 `attr_` 加属性名，名字里的空白换成下划线，顺序与 `.mat` 的 `AttrName` 一致。73 属性的表用同一套框和路径，列名是 `attr_Male`、`attr_Eyes_Open` 这一类。要少训几个属性，在实验 YAML 的 `attribute_columns` 里点名，不用改 CSV。
+`path_img` 相对 `datasets/LFWA/lfw/`。这些图已经是脸，框是整张图。每一行的 `class_name` 是 `head`，`class_id` 是 `0`。`img_w`、`img_h` 来自 JPEG。属性列是 `attr_` 加属性名，名字里的空白换成下划线，顺序与 `.mat` 的 `AttrName` 一致。73 属性的表用同一套类别、框和路径，列名是 `attr_Male`、`attr_Eyes_Open` 这一类。要少训几个属性，在实验 YAML 的 `attribute_columns` 里点名，不用改 CSV。

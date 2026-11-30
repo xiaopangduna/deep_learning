@@ -169,7 +169,7 @@ model:
         iou_type: bbox
     model:
       model_name: yolov8_n
-      pretrained: true
+      pretrained: false
       exporter:
         class_path: lovely_deep_learning.export.base.BaseExporter
         init_args:

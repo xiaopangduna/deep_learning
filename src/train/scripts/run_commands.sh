@@ -104,7 +104,3 @@ uv run python scripts/train.py fit \
   --config configs/experiments/object_detect_COCO.yaml 
 '
 
-step '
-uv run python scripts/train.py fit \
-  --config configs/experiments/pedestrian_attr_RAPV2_54_mobilenet_v2.yaml 
-'

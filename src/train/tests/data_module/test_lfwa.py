@@ -131,9 +131,23 @@ def test_generate_csvs_splits_attribute_sets_and_keeps_whole_identities(tmp_path
     val40 = pd.read_csv(root / "val_40.csv")
     test40 = pd.read_csv(root / "test_40.csv")
     train73 = pd.read_csv(root / "train_73.csv")
-    assert list(train40.columns[:7]) == ["path_img", "cx", "cy", "w", "h", "img_w", "img_h"]
-    assert list(train40.columns[7:]) == ["attr_Young", "attr_Male"]
-    assert list(train73.columns[7:]) == ["attr_Eyes_Open", "attr_Male"]
+    assert list(train40.columns[:9]) == [
+        "path_img",
+        "class_name",
+        "class_id",
+        "cx",
+        "cy",
+        "w",
+        "h",
+        "img_w",
+        "img_h",
+    ]
+    assert list(train40.columns[9:]) == ["attr_Young", "attr_Male"]
+    assert list(train73.columns[9:]) == ["attr_Eyes_Open", "attr_Male"]
+    assert set(train40["class_name"]) == {"head"}
+    assert set(train40["class_id"]) == {0}
+    assert set(train73["class_name"]) == {"head"}
+    assert set(train73["class_id"]) == {0}
     assert "attr_Eyes_Open" not in train40.columns
     assert "attr_Young" not in train73.columns
     assert list(train40["path_img"]) == list(train73["path_img"])
