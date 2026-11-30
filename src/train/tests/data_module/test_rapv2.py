@@ -82,13 +82,15 @@ def test_generate_csvs_maps_unknown_gender_and_writes_both_tables(tmp_path: Path
     val = pd.read_csv(tmp_path / "val.csv")
     assert not (tmp_path / "test_expand.csv").exists()
     assert train.loc[0, "path_img"] == "RAP_dataset/cam0.png"
+    assert train.loc[0, "class_name"] == "person"
+    assert train.loc[0, "class_id"] == 0
     assert train.loc[0, "cx"] == 0.5
     assert train.loc[0, "img_w"] == 8
     assert train.loc[0, f"attr_{rapv2.RAPV2_GENDER_ATTR}"] == 1
     assert train.loc[0, "attr_Color_0"] == 1
     assert val.loc[0, f"attr_{rapv2.RAPV2_GENDER_ATTR}"] == 0
     assert val.loc[0, "img_w"] == 9
-    assert len(train.columns) == 7 + rapv2.RAPV2_ATTR_COUNT + rapv2.RAPV2_EXPAND_COUNT
+    assert len(train.columns) == 9 + rapv2.RAPV2_ATTR_COUNT + rapv2.RAPV2_EXPAND_COUNT
     gender_at = list(train.columns).index(f"attr_{rapv2.RAPV2_GENDER_ATTR}")
     color_at = list(train.columns).index("attr_Color_0")
     assert gender_at < color_at

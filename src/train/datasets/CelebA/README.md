@@ -193,7 +193,7 @@ ln -s /data/celeba datasets/CelebA/celeba
 
 两个关键点文件都是 5 点：左眼、右眼、鼻、左嘴角、右嘴角，各一个 `x y`。`list_landmarks_celeba.txt` 用原图坐标，`list_landmarks_align_celeba.txt` 用对齐图坐标。
 
-这些文本写成和 LFWA 相同的框表。属性列是 `attr_` 加属性名，`1` 保持为 `1`，`-1` 写成 `0`。划分用 `list_eval_partition.txt`：`0` 进 `train.csv`，`1` 进 `val.csv`，`2` 进 `test.csv`。图已经是对齐的脸，框是整张图。`path_img` 相对 `datasets/CelebA/celeba/`。三个 CSV 也写在这一层。脚本若发现标注在多出来的 `CelebA/` 里，会改用那一层；实验 YAML 仍指向 `datasets/CelebA/celeba/`。
+这些文本写成和 LFWA 相同的框表。属性列是 `attr_` 加属性名，`1` 保持为 `1`，`-1` 写成 `0`。划分用 `list_eval_partition.txt`：`0` 进 `train.csv`，`1` 进 `val.csv`，`2` 进 `test.csv`。图已经是对齐的脸，框是整张图。每一行的 `class_name` 是 `head`，`class_id` 是 `0`。`path_img` 相对 `datasets/CelebA/celeba/`。三个 CSV 也写在这一层。脚本若发现标注在多出来的 `CelebA/` 里，会改用那一层；实验 YAML 仍指向 `datasets/CelebA/celeba/`。
 
 ```bash
 python datasets/CelebA/celeba_attr_to_csv.py
@@ -207,8 +207,8 @@ python scripts/train.py fit --config configs/experiments/face_attr_CelebA_40_mob
 ```
 
 ```text
-path_img,cx,cy,w,h,img_w,img_h,attr_5_o_Clock_Shadow,...,attr_Young
-Img/img_align_celeba/000001.jpg,0.5,0.5,1,1,178,218,0,...,1
+path_img,class_name,class_id,cx,cy,w,h,img_w,img_h,attr_5_o_Clock_Shadow,...,attr_Young
+Img/img_align_celeba/000001.jpg,head,0,0.5,0.5,1,1,178,218,0,...,1
 ```
 
 要少训几个属性，在实验 YAML 的 `attribute_columns` 里点名，不用改 CSV。

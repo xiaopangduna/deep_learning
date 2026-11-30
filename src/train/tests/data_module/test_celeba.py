@@ -71,8 +71,20 @@ def test_generate_csvs_uses_official_split_and_keeps_identities_apart(tmp_path: 
     train = pd.read_csv(tmp_path / "train.csv")
     val = pd.read_csv(tmp_path / "val.csv")
     test = pd.read_csv(tmp_path / "test.csv")
-    assert list(train.columns[:7]) == ["path_img", "cx", "cy", "w", "h", "img_w", "img_h"]
-    assert list(train.columns[7:9]) == ["attr_Attr00", "attr_Attr01"]
+    assert list(train.columns[:9]) == [
+        "path_img",
+        "class_name",
+        "class_id",
+        "cx",
+        "cy",
+        "w",
+        "h",
+        "img_w",
+        "img_h",
+    ]
+    assert list(train.columns[9:11]) == ["attr_Attr00", "attr_Attr01"]
+    assert set(train["class_name"]) == {"head"}
+    assert set(train["class_id"]) == {0}
     assert list(train["path_img"]) == [
         "Img/img_align_celeba/000001.jpg",
         "Img/img_align_celeba/000002.jpg",

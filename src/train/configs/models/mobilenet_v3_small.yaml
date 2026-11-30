@@ -1,0 +1,78 @@
+model_name: mobilenet_v3_small
+pretrained: true
+weight:
+  map_location: cpu
+  strict: false
+  stages:
+    # IMAGENET1K_V1，Acc@1 67.668，验证短边 256。Small 只有这一份官方权重。
+    - format: official
+      path: pretrained_models/mobilenet_v3_small-047dcff4.pth
+      opts:
+        url: https://download.pytorch.org/models/mobilenet_v3_small-047dcff4.pth
+        src_key_prefix: layers.
+        src_key_slice_start: 0
+
+structure:
+  inputs: [{name: input, shape: [3, 224, 224]}]
+  outputs: [{name: classification, from: [classifier]}]
+  layers:
+    - name: features
+      from: [input]
+      module: torch.nn.Sequential
+      children:
+        - name: "0"
+          module: lovely_deep_learning.nn.mobilenet_v3.Conv2dNormActivation
+          args: {in_channels: 3, out_channels: 16, kernel_size: 3, stride: 2, bn_eps: 0.001, bn_momentum: 0.01, activation_layer: hswish}
+        - name: "1"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 16, kernel: 3, expanded_channels: 16, out_channels: 16, use_se: true, use_hs: false, stride: 2, dilation: 1}
+        - name: "2"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 16, kernel: 3, expanded_channels: 72, out_channels: 24, use_se: false, use_hs: false, stride: 2, dilation: 1}
+        - name: "3"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 24, kernel: 3, expanded_channels: 88, out_channels: 24, use_se: false, use_hs: false, stride: 1, dilation: 1}
+        - name: "4"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 24, kernel: 5, expanded_channels: 96, out_channels: 40, use_se: true, use_hs: true, stride: 2, dilation: 1}
+        - name: "5"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 40, kernel: 5, expanded_channels: 240, out_channels: 40, use_se: true, use_hs: true, stride: 1, dilation: 1}
+        - name: "6"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 40, kernel: 5, expanded_channels: 240, out_channels: 40, use_se: true, use_hs: true, stride: 1, dilation: 1}
+        - name: "7"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 40, kernel: 5, expanded_channels: 120, out_channels: 48, use_se: true, use_hs: true, stride: 1, dilation: 1}
+        - name: "8"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 48, kernel: 5, expanded_channels: 144, out_channels: 48, use_se: true, use_hs: true, stride: 1, dilation: 1}
+        - name: "9"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 48, kernel: 5, expanded_channels: 288, out_channels: 96, use_se: true, use_hs: true, stride: 2, dilation: 1}
+        - name: "10"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 96, kernel: 5, expanded_channels: 576, out_channels: 96, use_se: true, use_hs: true, stride: 1, dilation: 1}
+        - name: "11"
+          module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+          args: {input_channels: 96, kernel: 5, expanded_channels: 576, out_channels: 96, use_se: true, use_hs: true, stride: 1, dilation: 1}
+        - name: "12"
+          module: lovely_deep_learning.nn.mobilenet_v3.Conv2dNormActivation
+          args: {in_channels: 96, out_channels: 576, kernel_size: 1, stride: 1, bn_eps: 0.001, bn_momentum: 0.01, activation_layer: hswish}
+
+    - name: avgpool
+      from: [features]
+      module: torch.nn.AdaptiveAvgPool2d
+      args: {output_size: 1}
+    - name: flatten
+      from: [avgpool]
+      module: torch.nn.Flatten
+      args: {start_dim: 1}
+    - name: classifier
+      from: [flatten]
+      module: torch.nn.Sequential
+      children:
+        - {name: "0", module: torch.nn.Linear, args: {in_features: 576, out_features: 1024}}
+        - {name: "1", module: torch.nn.Hardswish, args: {inplace: true}}
+        - {name: "2", module: torch.nn.Dropout, args: {p: 0.2, inplace: true}}
+        - {name: "3", module: torch.nn.Linear, args: {in_features: 1024, out_features: 1000}}

@@ -44,11 +44,11 @@ python datasets/RAPV2/rapv2_attr_to_csv.py --split-index 1 --overwrite
 
 三个 CSV 都已存在时跳过写入，但仍检查 pkl。`--split-index` 换成另一组时要加 `--overwrite`，文件名里不带组号。
 
-`path_img` 相对 `datasets/RAPV2/`。框是整张图。98 个属性在同一张表里：前 54 列是实验属性，后 44 列是颜色和遮挡。
+`path_img` 相对 `datasets/RAPV2/`。框是整张图。每一行的 `class_name` 是 `person`，`class_id` 是 `0`。98 个属性在同一张表里：前 54 列是实验属性，后 44 列是颜色和遮挡。
 
 ```text
-path_img,cx,cy,w,h,img_w,img_h,attr_hs-BaldHead,...,attr_action-Other,attr_Black_upper_clothing,...,attr_Occluded_by_other_factors
-RAP_dataset/CAM31-2014-03-18-20140318125002-20140318125546-tarid93-frame2823-line1.png,0.5,0.5,1,1,宽,高,0,...,0,0,...,0
+path_img,class_name,class_id,cx,cy,w,h,img_w,img_h,attr_hs-BaldHead,...,attr_action-Other,attr_Black_upper_clothing,...,attr_Occluded_by_other_factors
+RAP_dataset/CAM31-2014-03-18-20140318125002-20140318125546-tarid93-frame2823-line1.png,person,0,0.5,0.5,1,1,宽,高,0,...,0,0,...,0
 ```
 
 ## 目录

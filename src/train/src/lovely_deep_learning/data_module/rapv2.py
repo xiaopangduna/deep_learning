@@ -31,6 +31,8 @@ RAPV2_GENDER_ATTR = "Femal"
 RAPV2_UNKNOWN_LABEL = 2
 RAPV2_FEMAL_UNKNOWN = _RELEASE_FEMAL_UNKNOWN
 RAPV2_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+RAPV2_CLASS_NAME = "person"
+RAPV2_CLASS_ID = 0
 _CSV_STEMS = ("train", "val", "test")
 
 
@@ -43,7 +45,8 @@ def generate_rapv2_csvs(
     """写出 ``train.csv``、``val.csv``、``test.csv``。
 
     每张表先放 54 个实验属性，再放 44 个颜色和遮挡属性。``path_img`` 相对返回的
-    数据目录。三个 CSV 都在且 ``overwrite`` 为 False 时跳过写入，但仍检查 pkl
+    数据目录。每一行的 ``class_name`` 是 ``person``，``class_id`` 是 ``0``。
+    三个 CSV 都在且 ``overwrite`` 为 False 时跳过写入，但仍检查 pkl
     和第 ``split_index`` 组划分。换划分时要加 ``overwrite``，文件名里不带组号。
     """
     root = Path(dataset_dir).expanduser().resolve()
@@ -324,6 +327,8 @@ def _write_attribute_csv(
     frame = pd.DataFrame(
         {
             "path_img": [image_relpath(filenames[i]) for i in chosen],
+            "class_name": RAPV2_CLASS_NAME,
+            "class_id": RAPV2_CLASS_ID,
             "cx": "0.5",
             "cy": "0.5",
             "w": "1",

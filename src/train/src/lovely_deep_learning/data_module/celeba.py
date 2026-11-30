@@ -26,6 +26,8 @@ CELEBA_PARTITION_FILE = Path("Eval/list_eval_partition.txt")
 CELEBA_IDENTITY_FILE = Path("Anno/identity_CelebA.txt")
 CELEBA_IMAGE_DIR = Path("Img/img_align_celeba")
 CELEBA_IMAGE_SIZE = (178, 218)
+CELEBA_CLASS_NAME = "head"
+CELEBA_CLASS_ID = 0
 
 
 def resolve_celeba_root(dataset_dir) -> Path:
@@ -51,7 +53,8 @@ def resolve_celeba_root(dataset_dir) -> Path:
 def generate_celeba_csvs(dataset_dir, *, overwrite: bool = False) -> Path:
     """写出 40 个属性的 ``train.csv``、``val.csv``、``test.csv``。
 
-    ``path_img`` 相对返回的数据目录。三个 CSV 都在且 ``overwrite`` 为 False 时跳过写入，
+    ``path_img`` 相对返回的数据目录。每一行的 ``class_name`` 是 ``head``，
+    ``class_id`` 是 ``0``。三个 CSV 都在且 ``overwrite`` 为 False 时跳过写入，
     但仍检查属性表、划分和身份。返回实际写入的数据目录。
     """
     root = resolve_celeba_root(dataset_dir)
@@ -216,6 +219,8 @@ def _write_attribute_csv(
     frame = pd.DataFrame(
         {
             "path_img": [image_relpath(filenames[i]) for i in chosen],
+            "class_name": CELEBA_CLASS_NAME,
+            "class_id": CELEBA_CLASS_ID,
             "cx": "0.5",
             "cy": "0.5",
             "w": "1",

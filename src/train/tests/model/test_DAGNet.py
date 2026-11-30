@@ -7,6 +7,7 @@ from .utils import (
     efficientnet_v2_s_config,
     mobilenet_v2_config,
     mobilenet_v3_large_config,
+    mobilenet_v3_small_config,
     regnet_y_32gf_config,
     resnet18_config,
     swin_v2_t_config,
@@ -86,6 +87,20 @@ def test_DAGWeightLoader_mobilenet_v3_large():
     net = DAGNet(config["structure"])
     net.load_weights(**config["weight"])
     official = models.mobilenet_v3_large(weights=models.MobileNet_V3_Large_Weights.DEFAULT)
+    x = torch.randn(1, 3, 224, 224)
+    official.eval()
+    net.eval()
+    with torch.no_grad():
+        official_out = official(x)
+        dag_out = net([x])[0]
+    assert torch.allclose(official_out, dag_out, atol=1e-6)
+
+
+def test_DAGWeightLoader_mobilenet_v3_small():
+    config = mobilenet_v3_small_config
+    net = DAGNet(config["structure"])
+    net.load_weights(**config["weight"])
+    official = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.IMAGENET1K_V1)
     x = torch.randn(1, 3, 224, 224)
     official.eval()
     net.eval()
