@@ -132,6 +132,82 @@ def test_missing_annotations_name_the_file(tmp_path: Path):
         celeba.generate_celeba_csvs(tmp_path / "empty")
 
 
+def _write_bbox(root: Path, rows: list[tuple[str, int, int, int, int]]) -> None:
+    lines = [str(len(rows)), "image_id x_1 y_1 width height"]
+    for filename, x_1, y_1, width, height in rows:
+        lines.append(f"{filename} {x_1} {y_1} {width} {height}")
+    (root / celeba.CELEBA_BBOX_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_normalized_box_uses_original_pixels_and_drops_empty_box():
+    assert celeba.normalized_celeba_box((95, 71, 226, 313), (409, 687)) == (
+        208 / 409,
+        227.5 / 687,
+        226 / 409,
+        313 / 687,
+    )
+    assert celeba.normalized_celeba_box((90, 10, 20, 30), (100, 100)) == (0.95, 0.25, 0.1, 0.3)
+    assert celeba.clipped_celeba_box((90, 10, 20, 30), (100, 100))
+    assert celeba.normalized_celeba_box((320, 828, 0, 0), (500, 900)) is None
+    assert not celeba.clipped_celeba_box((320, 828, 0, 0), (500, 900))
+
+
+def test_generate_wild_csvs_uses_original_box_and_skips_empty(tmp_path: Path, monkeypatch):
+    rows = [
+        ("000001.jpg", "0", "10", "1"),
+        ("000002.jpg", "0", "11", "-1"),
+        ("000003.jpg", "1", "12", "1"),
+        ("000004.jpg", "2", "13", "-1"),
+    ]
+    _write_tables(tmp_path, rows)
+    _write_bbox(
+        tmp_path,
+        [
+            ("000001.jpg", 95, 71, 226, 313),
+            ("000002.jpg", 320, 828, 0, 0),
+            ("000003.jpg", 10, 20, 30, 40),
+            ("000004.jpg", 0, 0, 50, 60),
+        ],
+    )
+    _use_tiny_counts(monkeypatch, 4, 4, {"train": 2, "val": 1, "test": 1})
+    sizes = {
+        "000001.jpg": (409, 687),
+        "000002.jpg": (500, 900),
+        "000003.jpg": (80, 120),
+        "000004.jpg": (50, 60),
+    }
+
+    def jpeg_size(path: Path) -> tuple[int, int]:
+        return sizes[path.name]
+
+    monkeypatch.setattr(celeba, "jpeg_size", jpeg_size)
+    for filename, _, _, _ in rows:
+        image = tmp_path / celeba.CELEBA_WILD_IMAGE_DIR / filename
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(b"jpeg")
+
+    celeba.generate_celeba_wild_csvs(tmp_path)
+
+    train = pd.read_csv(tmp_path / "wild_train.csv")
+    val = pd.read_csv(tmp_path / "wild_val.csv")
+    test = pd.read_csv(tmp_path / "wild_test.csv")
+    assert list(train["path_img"]) == ["Img/img_celeba/img_celeba/000001.jpg"]
+    assert list(val["path_img"]) == ["Img/img_celeba/img_celeba/000003.jpg"]
+    assert list(test["path_img"]) == ["Img/img_celeba/img_celeba/000004.jpg"]
+    assert train["attr_Attr00"].tolist() == [1]
+    assert int(train.iloc[0]["img_w"]) == 409
+    assert int(train.iloc[0]["img_h"]) == 687
+    assert train.iloc[0]["cx"] == pytest.approx(208 / 409)
+    assert train.iloc[0]["h"] == pytest.approx(313 / 687)
+    assert val.iloc[0]["w"] == pytest.approx(30 / 80)
+    assert test.iloc[0]["cx"] == pytest.approx(0.5)
+    assert test.iloc[0]["w"] == pytest.approx(1)
+
+    (tmp_path / "wild_train.csv").write_text("path_img\n", encoding="utf-8")
+    celeba.generate_celeba_wild_csvs(tmp_path)
+    assert (tmp_path / "wild_train.csv").read_text(encoding="utf-8") == "path_img\n"
+
+
 def test_jpeg_size_must_match_aligned_face(tmp_path: Path, monkeypatch):
     _write_tables(tmp_path, [("000001.jpg", "0", "7", "1")])
     _use_tiny_counts(monkeypatch, 1, 1, {"train": 1, "val": 0, "test": 0})

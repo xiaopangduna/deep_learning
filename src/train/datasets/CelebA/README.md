@@ -101,6 +101,7 @@ datasets/CelebA/
 ├── README.md
 ├── download_celeba.py
 ├── celeba_attr_to_csv.py
+├── celeba_wild_to_csv.py
 ├── drive-download-<时间>Z-1-001.zip
 ├── ...
 ├── drive-download-<时间>Z-1-015.zip
@@ -117,14 +118,18 @@ datasets/CelebA/
     ├── train.csv
     ├── val.csv
     ├── test.csv
+    ├── wild_train.csv
+    ├── wild_val.csv
+    ├── wild_test.csv
     └── Img/
         ├── img_align_celeba.zip
         ├── img_align_celeba/000001.jpg
+        ├── img_celeba/img_celeba/000001.jpg
         ├── img_celeba.7z/img_celeba.7z.001
         └── img_align_celeba_png.7z/img_align_celeba_png.7z.001
 ```
 
-`Anno/`、`Eval/`、`Img/` 和三个 CSV 都在 `celeba/`。实验 YAML 写的就是这一层。某次下载若多包了一层目录名，先按上面的 `if` 挪平，再写 CSV。
+`Anno/`、`Eval/`、`Img/` 和 CSV 都在 `celeba/`。实验 YAML 写的就是这一层。某次下载若多包了一层目录名，先按上面的 `if` 挪平，再写 CSV。
 
 `datasets/CelebA/` 留在项目里，放这份 README 和脚本。图像、压缩包和标注不进 Git。
 
@@ -212,3 +217,17 @@ Img/img_align_celeba/000001.jpg,head,0,0.5,0.5,1,1,178,218,0,...,1
 ```
 
 要少训几个属性，在实验 YAML 的 `attribute_columns` 里点名，不用改 CSV。
+
+原图另写三份，列相同，框用 `list_bbox_celeba.txt` 的像素坐标。先按图像边裁切，再写成相对中心 `cx cy w h`。`img_w`、`img_h` 从每张 JPEG 读出。`path_img` 仍相对 `datasets/CelebA/celeba/`，指向 `Img/img_celeba/img_celeba/`。划分和属性列与上表相同。`101283.jpg` 的框是 `0×0`，不写入。`wild_train.csv` 因此是 162769 行，验证和测试仍是 19867 和 19962。
+
+```bash
+python datasets/CelebA/celeba_wild_to_csv.py
+python datasets/CelebA/celeba_wild_to_csv.py --overwrite
+```
+
+```text
+path_img,class_name,class_id,cx,cy,w,h,img_w,img_h,attr_5_o_Clock_Shadow,...,attr_Young
+Img/img_celeba/img_celeba/000001.jpg,head,0,0.50855746,0.33114993,0.55256724,0.45560408,409,687,0,...,1
+```
+
+这三份给 FiftyOne 导入原图、框和属性。训练仍用对齐图的 `train.csv`、`val.csv`、`test.csv`。

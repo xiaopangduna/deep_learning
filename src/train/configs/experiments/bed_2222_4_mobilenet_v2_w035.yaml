@@ -1,0 +1,305 @@
+# 2222 全图四分类，类 ID 见 CSV，单通道 MobileNetV2 0.35。
+# 最终 0.5 MB 上限按 INT8 部署产物实测，训练 checkpoint / 浮点 ONNX 不适用。
+trainer:
+  max_epochs: 30
+  accelerator: auto
+  callbacks:
+  - class_path: lightning.pytorch.callbacks.EarlyStopping
+    init_args:
+      monitor: val_loss
+      min_delta: 0.0
+      patience: 8
+      verbose: true
+      mode: min
+  - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+    init_args:
+      monitor: val_acc
+      filename: '{epoch:02d}-{val_acc:.4f}'
+      save_top_k: 1
+      save_last: true
+      mode: max
+  - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+    init_args:
+      logging_interval: epoch
+      log_momentum: false
+      log_weight_decay: false
+  logger:
+  - class_path: lightning.pytorch.loggers.TensorBoardLogger
+    init_args:
+      save_dir: logs
+      name: bed_2222_4_mobilenet_v2_w035
+      version: null
+data:
+  class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule
+  init_args:
+    train_csv_paths:
+    - /home/huangwenhua/project/dataset/tmp/2222_bed_four_classes/train.csv
+    val_csv_paths:
+    - /home/huangwenhua/project/dataset/tmp/2222_bed_four_classes/val.csv
+    test_csv_paths: []
+    predict_csv_paths: []
+    batch_size: 64
+    num_workers: 4
+    transform_train:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
+        - class_path: lovely_deep_learning.transforms.letterbox.LetterBox
+          init_args:
+            size:
+            - 224
+            - 224
+            fill: 114
+            center: true
+            scaleup: true
+            interpolation: 2
+        - class_path: torchvision.transforms.v2.RandomHorizontalFlip
+          init_args:
+            p: 0.5
+        - class_path: torchvision.transforms.v2.Grayscale
+          init_args:
+            num_output_channels: 1
+        - class_path: torchvision.transforms.v2.ToDtype
+          init_args:
+            dtype: torch.float32
+            scale: true
+    transform_val:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
+        - class_path: lovely_deep_learning.transforms.letterbox.LetterBox
+          init_args:
+            size:
+            - 224
+            - 224
+            fill: 114
+            center: true
+            scaleup: true
+            interpolation: 2
+        - class_path: torchvision.transforms.v2.Grayscale
+          init_args:
+            num_output_channels: 1
+        - class_path: torchvision.transforms.v2.ToDtype
+          init_args:
+            dtype: torch.float32
+            scale: true
+model:
+  class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
+  init_args:
+    optimizer:
+      class_path: torch.optim.RAdam
+      init_args:
+        lr: 0.001
+    lr_scheduler:
+      class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+      init_args:
+        T_max: 30
+        eta_min: 1.0e-05
+    criterion:
+      class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
+    postprocess:
+      class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor
+    metrics:
+      class_path: lovely_deep_learning.metric.image_classifier.ImageClassifierMetric
+      init_args:
+        num_classes: 4
+    model:
+      model_name: mobilenet_v2_w035
+      pretrained: false
+      exporter:
+        class_path: lovely_deep_learning.export.base.BaseExporter
+        init_args:
+          onnx_cfg:
+            input_shape:
+            - 1
+            - 1
+            - 224
+            - 224
+            path_save_onnx: null
+            cfg_for_torch_onnx_export:
+              export_params: true
+              opset_version: 12
+              input_names:
+              - input
+              output_names:
+              - output
+          trt_cfg: {}
+      structure:
+        inputs:
+        - name: input
+          shape:
+          - 1
+          - 224
+          - 224
+        outputs:
+        - name: output
+          from:
+          - classifier
+        layers:
+        - name: features
+          from:
+          - input
+          module: torch.nn.Sequential
+          children:
+          - name: '0'
+            module: lovely_deep_learning.nn.mobilenet_v2.Conv2dNormActivation
+            args:
+              in_channels: 1
+              out_channels: 16
+              kernel_size: 3
+              stride: 2
+              activation_layer: relu6
+          - name: '1'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 16
+              output_channels: 8
+              expand_ratio: 1
+              stride: 1
+          - name: '2'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 8
+              output_channels: 8
+              expand_ratio: 6
+              stride: 2
+          - name: '3'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 8
+              output_channels: 8
+              expand_ratio: 6
+              stride: 1
+          - name: '4'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 8
+              output_channels: 16
+              expand_ratio: 6
+              stride: 2
+          - name: '5'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 16
+              output_channels: 16
+              expand_ratio: 6
+              stride: 1
+          - name: '6'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 16
+              output_channels: 16
+              expand_ratio: 6
+              stride: 1
+          - name: '7'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 16
+              output_channels: 24
+              expand_ratio: 6
+              stride: 2
+          - name: '8'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 24
+              output_channels: 24
+              expand_ratio: 6
+              stride: 1
+          - name: '9'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 24
+              output_channels: 24
+              expand_ratio: 6
+              stride: 1
+          - name: '10'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 24
+              output_channels: 24
+              expand_ratio: 6
+              stride: 1
+          - name: '11'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 24
+              output_channels: 32
+              expand_ratio: 6
+              stride: 1
+          - name: '12'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 32
+              output_channels: 32
+              expand_ratio: 6
+              stride: 1
+          - name: '13'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 32
+              output_channels: 32
+              expand_ratio: 6
+              stride: 1
+          - name: '14'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 32
+              output_channels: 56
+              expand_ratio: 6
+              stride: 2
+          - name: '15'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 56
+              output_channels: 56
+              expand_ratio: 6
+              stride: 1
+          - name: '16'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 56
+              output_channels: 56
+              expand_ratio: 6
+              stride: 1
+          - name: '17'
+            module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+            args:
+              input_channels: 56
+              output_channels: 112
+              expand_ratio: 6
+              stride: 1
+          - name: '18'
+            module: lovely_deep_learning.nn.mobilenet_v2.Conv2dNormActivation
+            args:
+              in_channels: 112
+              out_channels: 1280
+              kernel_size: 1
+              stride: 1
+              activation_layer: relu6
+        - name: avgpool
+          from:
+          - features
+          module: torch.nn.AdaptiveAvgPool2d
+          args:
+            output_size: 1
+        - name: flatten
+          from:
+          - avgpool
+          module: torch.nn.Flatten
+          args:
+            start_dim: 1
+        - name: classifier
+          from:
+          - flatten
+          module: torch.nn.Sequential
+          children:
+          - name: '0'
+            module: torch.nn.Dropout
+            args:
+              p: 0.2
+          - name: '1'
+            module: torch.nn.Linear
+            args:
+              in_features: 1280
+              out_features: 4
+seed_everything: 42
