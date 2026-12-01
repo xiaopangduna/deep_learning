@@ -1,6 +1,8 @@
 # CelebA
 
 DataModule 还没接。下载有两条途径，先走第一条。图像版权不在发布方，用途限于非商业研究和教学。论文是 ICCV 2015 的 *Deep Learning Face Attributes in the Wild*。
+可信eyeglasses,male，
+不可信young
 
 ## 首要途径：下载整个文件夹
 
