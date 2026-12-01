@@ -4,7 +4,7 @@
 所以只列出真值或预测为 1 的属性，其余真负例不画。
 
 - ``LogAttributeClassifierTrainValVisualizationCallback``：``fit`` 里每个 epoch
-  把训练和验证第一批的前几张脸写入 TensorBoard，不落盘。
+  从训练和验证各抽一个 batch，再抽几张脸写入 TensorBoard，不落盘。
 - ``SaveAttributeClassifierTestEvaluationCallback``：测试时按属性保存误报和漏报、
   每张图的概率、逐属性分析表，以及 AP 与训练阳性数的对照表。只落盘。
 - ``SaveAttributeClassifierPredictVisualizationCallback``：预测时保存图片和概率表。
@@ -27,6 +27,7 @@ import pandas as pd
 import torch
 from torchvision.utils import make_grid
 
+from .sample_batch import TrainValSamplePicker
 from ..dataset.base import BaseDataset
 from ..dataset.image_classifier import ImageClassifierDataset
 
@@ -567,13 +568,13 @@ class SaveAttributeDistributionCallback(pl.Callback):
 
 
 class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
-    """``fit`` 里每个 epoch 把训练和验证第一批的前几张脸写入 TensorBoard。
+    """``fit`` 里每个 epoch 从训练和验证各抽一个 batch，再抽几张脸写入 TensorBoard。
 
     默认各 4 张。脸上只标真值或预测为 1 的属性。不落盘，也不算逐属性分析指标。
-    单独的 ``validate`` 和 ``test`` 不写。
+    sanity check、单独的 ``validate`` 和 ``test`` 不写。
     """
 
-    def __init__(self, max_images: int = 4, nrow: int = 2) -> None:
+    def __init__(self, max_images: int = 4, nrow: int = 2, seed: int = 0) -> None:
         super().__init__()
         if max_images <= 0:
             raise ValueError(f"max_images 须为正数，收到 {max_images}")
@@ -581,6 +582,16 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             raise ValueError(f"nrow 须为正数，收到 {nrow}")
         self.max_images = int(max_images)
         self.nrow = int(nrow)
+        self._samples = TrainValSamplePicker(seed)
+
+    def on_train_epoch_start(self, trainer, pl_module) -> None:
+        self._samples.choose_train_batch(getattr(trainer, "num_training_batches", None))
+
+    def on_validation_epoch_start(self, trainer, pl_module) -> None:
+        if getattr(trainer, "sanity_checking", False):
+            self._samples.val_batch_idx = None
+            return
+        self._samples.choose_val_batch(getattr(trainer, "num_val_batches", None))
 
     def on_train_batch_end(
         self,
@@ -591,7 +602,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
         batch_idx,
         dataloader_idx: int = 0,
     ) -> None:
-        self._log_first_batch(
+        self._log_sampled_batch(
             trainer,
             pl_module,
             outputs,
@@ -600,6 +611,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             "train_dataset",
             "train/sample_attributes",
             "train",
+            self._samples.train_batch_idx,
         )
 
     def on_validation_batch_end(
@@ -613,7 +625,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
     ) -> None:
         if dataloader_idx != 0 or not _command_is_fit(trainer):
             return
-        self._log_first_batch(
+        self._log_sampled_batch(
             trainer,
             pl_module,
             outputs,
@@ -622,9 +634,10 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             "val_dataset",
             "val/sample_attributes",
             "val",
+            self._samples.val_batch_idx,
         )
 
-    def _log_first_batch(
+    def _log_sampled_batch(
         self,
         trainer,
         pl_module,
@@ -634,8 +647,14 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
         dataset_name: str,
         tag: str,
         phase: str,
+        chosen_batch_idx: int | None,
     ) -> None:
-        if batch_idx != 0 or _skip_rank_or_sanity(trainer) or not isinstance(outputs, dict):
+        if (
+            chosen_batch_idx is None
+            or batch_idx != chosen_batch_idx
+            or _skip_rank_or_sanity(trainer)
+            or not isinstance(outputs, dict)
+        ):
             return
         datamodule = getattr(trainer, "datamodule", None)
         dataset = getattr(datamodule, dataset_name, None) if datamodule is not None else None
@@ -648,7 +667,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
         try:
             display = [attribute_display_name(name) for name in names]
             panels = []
-            for index in range(min(self.max_images, pred.shape[0])):
+            for index in self._samples.image_indices(int(pred.shape[0]), self.max_images):
                 rows = visible_attribute_rows(display, probs[index], pred[index], target[index])
                 face = _face_bgr(dataset, net_in[index])
                 panels.append(render_attribute_panel(face, rows, with_target=True))

@@ -19,6 +19,7 @@ import pandas as pd
 import torch
 from torchvision.utils import make_grid
 
+from .sample_batch import TrainValSamplePicker
 from ..dataset.image_classifier import ImageClassifierDataset
 
 
@@ -28,7 +29,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
     **触发时机**
 
     - :meth:`on_train_batch_end` / :meth:`on_validation_batch_end`（val 仅 ``dataloader_idx==0``）
-    - 仅 ``trainer.is_global_zero`` 且 ``batch_idx==0`` 时执行（每 epoch train/val 各记一次）
+    - 每个 epoch 抽一个 batch，再抽 ``max_images`` 张；仅 ``trainer.is_global_zero`` 写入。sanity check 不记录
     - TensorBoard tag：``train/sample_classifications``、``val/sample_classifications``
 
     **调用链**
@@ -63,10 +64,21 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         self,
         max_images: int = 4,
         nrow: int = 2,
+        seed: int = 0,
     ) -> None:
         super().__init__()
         self.max_images = int(max_images)
         self.nrow = int(nrow)
+        self._samples = TrainValSamplePicker(seed)
+
+    def on_train_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        self._samples.choose_train_batch(getattr(trainer, "num_training_batches", None))
+
+    def on_validation_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        if getattr(trainer, "sanity_checking", False):
+            self._samples.val_batch_idx = None
+            return
+        self._samples.choose_val_batch(getattr(trainer, "num_val_batches", None))
 
     def _log_sample_classifications_tensorboard(
         self,
@@ -102,12 +114,12 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         pred_ids = metric_preds["pred_ids"]
         pred_conf = metric_preds["pred_conf"]
 
-        n = min(self.max_images, len(net_in))
-        if n == 0:
+        indices = self._samples.image_indices(len(net_in), self.max_images)
+        if not indices:
             return
 
         panels: list[torch.Tensor] = []
-        for i in range(n):
+        for i in indices:
             class_name = net_out["class_name"][i]
             class_id = net_out["class_id"][i]
             class_id_pred = pred_ids[i].item()
@@ -144,13 +156,16 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         dataset_name: str,
         tb_tag: str,
         phase_label: str,
+        chosen_batch_idx: int | None,
     ) -> None:
-        """rank0 / ``batch_idx==0`` 门禁；通过后调用 :meth:`_log_sample_classifications_tensorboard`。
+        """rank0 且为本 epoch 抽中的批次时，调用 :meth:`_log_sample_classifications_tensorboard`。
 
         数据契约见 :class:`LogImageClassifierTrainValVisualizationCallback`。
         ``dataset_name`` 为 ``"train_dataset"`` 或 ``"val_dataset"``。
         """
-        if not trainer.is_global_zero or batch_idx != 0:
+        if getattr(trainer, "sanity_checking", False):
+            return
+        if not trainer.is_global_zero or chosen_batch_idx is None or batch_idx != chosen_batch_idx:
             return
         if outputs is None or not isinstance(outputs, dict):
             return
@@ -188,6 +203,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
             "train_dataset",
             "train/sample_classifications",
             "train",
+            self._samples.train_batch_idx,
         )
 
     def on_validation_batch_end(
@@ -210,6 +226,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
             "val_dataset",
             "val/sample_classifications",
             "val",
+            self._samples.val_batch_idx,
         )
 
 

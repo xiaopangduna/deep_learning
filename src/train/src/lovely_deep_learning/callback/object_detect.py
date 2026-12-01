@@ -22,6 +22,7 @@ import numpy as np
 import torch
 from torchvision.utils import make_grid
 
+from .sample_batch import TrainValSamplePicker
 from ..dataset.base import BaseDataset
 from ..dataset.object_detect import (
     ObjectDetectDataset,
@@ -69,8 +70,8 @@ def _map_pred_box_format(pl_module: pl.LightningModule) -> str:
 class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
     """train / val 阶段将检测可视化写入 TensorBoard（``train/val`` 不落盘）。
 
-    每个 epoch 在 **train** 与 **val** 各记录一次（``batch_idx==0``），tag 为
-    ``train/sample_detections``、``val/sample_detections``。
+    每个 epoch 在 **train** 与 **val** 各抽一个 batch，再从中抽 ``max_images`` 张。
+    tag 为 ``train/sample_detections``、``val/sample_detections``。sanity check 不记录。
 
     依赖 :class:`~lovely_deep_learning.module.object_detect.ObjectDetectModule`
     （继承 :class:`~lovely_deep_learning.module.base.BaseModule`）：
@@ -86,11 +87,22 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
         max_images: int = 4,
         nrow: int = 2,
         match_iou_thres: float = 0.5,
+        seed: int = 0,
     ) -> None:
         super().__init__()
         self.max_images = int(max_images)
         self.nrow = int(nrow)
         self.match_iou_thres = float(match_iou_thres)
+        self._samples = TrainValSamplePicker(seed)
+
+    def on_train_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        self._samples.choose_train_batch(getattr(trainer, "num_training_batches", None))
+
+    def on_validation_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        if getattr(trainer, "sanity_checking", False):
+            self._samples.val_batch_idx = None
+            return
+        self._samples.choose_val_batch(getattr(trainer, "num_val_batches", None))
 
     def _log_sample_detections_tensorboard(
         self,
@@ -117,12 +129,15 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
         net_in, _ = batch
         box_fmt = _map_pred_box_format(pl_module)
 
-        n = min(self.max_images, len(metric_preds), len(net_in))
-        if n == 0:
+        indices = self._samples.image_indices(
+            min(len(metric_preds), len(net_in)),
+            self.max_images,
+        )
+        if not indices:
             return
 
         panels: list[torch.Tensor] = []
-        for i in range(n):
+        for i in indices:
             img_tensor = net_in[i]["img_tv_transformed"]
             img_np = dataset.convert_img_from_tensor_to_numpy(img_tensor)
             pr = metric_preds[i]
@@ -164,9 +179,12 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
         dataset_name: str,
         tb_tag: str,
         phase_label: str,
+        chosen_batch_idx: int | None,
     ) -> None:
-        """仅在 rank0 且 ``batch_idx==0`` 时尝试写 TensorBoard。"""
-        if not trainer.is_global_zero or batch_idx != 0:
+        """仅在 rank0、非 sanity check、且 ``batch_idx`` 为本 epoch 抽中的批次时写 TensorBoard。"""
+        if getattr(trainer, "sanity_checking", False):
+            return
+        if not trainer.is_global_zero or chosen_batch_idx is None or batch_idx != chosen_batch_idx:
             return
         if outputs is None or not isinstance(outputs, dict):
             return
@@ -204,6 +222,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             "train_dataset",
             "train/sample_detections",
             "train",
+            self._samples.train_batch_idx,
         )
 
     def on_validation_batch_end(
@@ -226,6 +245,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             "val_dataset",
             "val/sample_detections",
             "val",
+            self._samples.val_batch_idx,
         )
 
 class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
