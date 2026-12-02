@@ -1,4 +1,4 @@
-# 2222 全图四分类，类 ID 见 CSV，单通道 MobileNetV2 0.35。
+# 261202 JPEG 数据集全图四分类，类 ID 见 CSV，单通道 MobileNetV2 0.35。
 # 最终 0.5 MB 上限按 INT8 部署产物实测，训练 checkpoint / 浮点 ONNX 不适用。
 trainer:
   max_epochs: 30
@@ -27,15 +27,15 @@ trainer:
   - class_path: lightning.pytorch.loggers.TensorBoardLogger
     init_args:
       save_dir: logs
-      name: bed_2222_4_mobilenet_v2_w035
+      name: bed_261202_jpg_4_mobilenet_v2_w035
       version: null
 data:
   class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule
   init_args:
     train_csv_paths:
-    - /home/huangwenhua/project/dataset/tmp/2222_bed_four_classes/train.csv
+    - /home/huangwenhua/project/dataset/bed/261202_jpg/train.csv
     val_csv_paths:
-    - /home/huangwenhua/project/dataset/tmp/2222_bed_four_classes/val.csv
+    - /home/huangwenhua/project/dataset/bed/261202_jpg/val.csv
     test_csv_paths: []
     predict_csv_paths: []
     batch_size: 64
@@ -53,9 +53,6 @@ data:
             center: true
             scaleup: true
             interpolation: 2
-        - class_path: torchvision.transforms.v2.RandomHorizontalFlip
-          init_args:
-            p: 0.5
         - class_path: torchvision.transforms.v2.Grayscale
           init_args:
             num_output_channels: 1
@@ -302,4 +299,3 @@ model:
             args:
               in_features: 1280
               out_features: 4
-seed_everything: 42

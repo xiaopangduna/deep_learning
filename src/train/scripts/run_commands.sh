@@ -99,8 +99,16 @@ echo >&2
 
 # ========== 排队从这里往下改 ==========
 # --trainer.fast_dev_run true
+# step '
+# uv run python scripts/train.py fit \
+#   --config configs/experiments/object_detect_COCO.yaml 
+# '
+
+# step '
+# uv run python scripts/train.py fit \
+#   --config configs/experiments/bed_4_mobilenet_v2_w035.yaml
+# '
 step '
 uv run python scripts/train.py fit \
-  --config configs/experiments/object_detect_COCO.yaml 
+  --config configs/experiments/bed_4_mobilenet_v3_small.yaml
 '
-
