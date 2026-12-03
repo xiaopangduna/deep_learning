@@ -87,10 +87,10 @@ python scripts/train.py fit \
 
 | 子命令 | 作用 |
 |--------|------|
-| `fit` | 训练；可加 `--ckpt_path` 断点续训 |
-| `validate` | 验证 |
-| `test` | 测试 |
-| `predict` | 预测 |
+| `fit` | 训练。每个 epoch 在验证集上做早停和选 checkpoint，只记核心指标。`--ckpt_path` 用于断点续训 |
+| `validate` | 单独跑训练用的那份验证集，和 `fit` 里每个 epoch 的验证是同一步。只看训练是否正常，不出完整测试报告 |
+| `test` | 在带真值的测试集上做一次完整评估，计算准确性，并把每个框的预测结果写到本次日志目录 |
+| `predict` | 数据没有真值。只把每个框的预测结果写到本次日志目录，不算准确性 |
 | `export` | 导出 ONNX / PT（细节在 YAML 的 `exporter`） |
 | `prune` | 结构化剪枝，写出 `.pth` |
 
@@ -132,11 +132,13 @@ python scripts/train.py predict \
   --ckpt_path logs/image_classifiter_IMAGE_NETTE/version_0/checkpoints/last.ckpt
 ```
 
-`fit` 里每个 epoch 的验证和单独的 `validate` 走同一套 `validation_step`。它们每个 epoch 都要跑，只为早停和选 checkpoint，所以只记核心指标。属性分类里是 `val_loss` 和 `val_acc`：`val_acc` 是各属性在阈值 0.5 上的准确率再平均。`EarlyStopping` 看 `val_loss`，`ModelCheckpoint` 看 `val_acc`。
+`fit` 里每个 epoch 的验证和单独的 `validate` 走同一套 `validation_step`。它们只为早停和选 checkpoint，所以只记核心指标。属性分类里是 `val_loss` 和 `val_acc`：`val_acc` 是各属性在阈值 0.5 上的准确率再平均。`EarlyStopping` 看 `val_loss`，`ModelCheckpoint` 看 `val_acc`。
 
-`test` 在训练结束后对选定权重跑一次，这里才算完整分析：逐属性 AP、在验证集上按 F1 选一次阈值，再在测试集上算精确率、召回率、F1，写出排序表，并保存误报和漏报图。这些数不参与早停，也不决定存哪个 checkpoint。
+`test` 在训练结束后对选定权重跑一次。测试集带真值，这里才算完整分析：逐属性 AP、在验证集上按 F1 选一次阈值，再在测试集上算精确率、召回率、F1，写出排序表，并保存误报和漏报图。这些数不参与早停，也不决定存哪个 checkpoint。预测结果和这些表一起写到本次日志目录。
 
-属性实验的 `AttributeClassifierMetric` 已经是这条轻路径。`fit` 里 `LogAttributeClassifierTrainValVisualizationCallback` 每个 epoch 从训练和验证各抽一个 batch，再从中抽最多 4 张脸写入 TensorBoard，不落盘，也不算逐属性指标。验证集保持顺序；抽哪一批由回调自己的随机数决定。`SaveAttributeClassifierTestEvaluationCallback` 在 `test` 时把错例图、分析表和 AP 与训练阳性数的对照表写到日志目录，不进 TensorBoard。`SaveAttributeClassifierPredictVisualizationCallback` 在 `predict` 时写图片和概率表。
+`predict` 用的表没有真值，因此不算准确性，只把预测结果写到本次日志目录。
+
+属性实验的 `AttributeClassifierMetric` 已经是 `fit` / `validate` 的轻路径。`fit` 里 `LogAttributeClassifierTrainValVisualizationCallback` 每个 epoch 从训练和验证各抽一个 batch，再从中抽最多 4 张脸写入 TensorBoard，不落盘，也不算逐属性指标。验证集保持顺序；抽哪一批由回调自己的随机数决定。`SaveAttributeClassifierTestEvaluationCallback` 在 `test` 时把错例图、分析表和 AP 与训练阳性数的对照表写到日志目录，不进 TensorBoard。`SaveAttributeClassifierPredictVisualizationCallback` 在 `predict` 时写图片和概率表。
 
 Lightning CLI 参数可覆盖 YAML，例如 `--trainer.max_epochs 5`、`--trainer.fast_dev_run true`。
 
