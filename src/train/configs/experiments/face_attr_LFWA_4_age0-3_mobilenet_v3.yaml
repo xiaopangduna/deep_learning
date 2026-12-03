@@ -6,7 +6,7 @@
 #   python scripts/train.py fit --config configs/experiments/face_attr_LFWA_4_age0-3_mobilenet_v3.yaml
 
 trainer:
-  max_epochs: 30
+  max_epochs: 20
   accelerator: auto
   callbacks:
     # fit、validate、test 各统计一次训练/验证/测试的属性阳性率，写到本次 log_dir。
@@ -59,17 +59,13 @@ data:
     box_scale: 1.2
     min_side_px: 16
     train_csv_paths:
-      - datasets/LFWA/public_data_train_lfwa_head_age0-3.csv
-      - datasets/CelebA/public_data_train_celeb_a_head_age0-3.csv
+      - datasets/CelebA/public_data_train_tmp_head_age0-3.csv
     val_csv_paths:
-      - datasets/LFWA/public_data_val_lfwa_head_age0-3.csv
-      - datasets/CelebA/public_data_val_celeb_a_head_age0-3.csv
+      - datasets/CelebA/public_data_val_tmp_head_age0-3.csv
     test_csv_paths:
-      - datasets/LFWA/public_data_test_lfwa_head_age0-3.csv
-      - datasets/CelebA/public_data_test_celeb_a_head_age0-3.csv
+      - datasets/CelebA/public_data_train_celeb_a_lfwa_head_age0-3.csv
     predict_csv_paths:
       - datasets/LFWA/public_data_test_lfwa_head_age0-3.csv
-      - datasets/CelebA/public_data_test_celeb_a_head_age0-3.csv
     attribute_columns:
       - attr_age_0
       - attr_age_1
