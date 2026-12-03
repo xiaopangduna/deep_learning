@@ -336,3 +336,69 @@ def test_attribute_distribution_compares_three_splits(tmp_path):
     assert saved.loc["Bald", "test_minus_train"] == -0.5
     assert saved.loc["Male", "test_positive"] == 2
     assert cv2.imread(str(tmp_path / "run" / "attribute_distribution.png")) is not None
+
+
+def test_test_end_writes_expanded_csv_without_touching_the_source(tmp_path):
+    source = tmp_path / "data" / "public_data_test_lfwa_head_age0-3.csv"
+    source.parent.mkdir()
+    source.write_text(
+        "\n".join(
+            [
+                "sample_id,detection_id,path_img,label,tags,cx,cy,w,h,img_w,img_h,attr_age_0,attr_age_1",
+                "s1,d1,a.jpg,head,age_0,0.5,0.5,1,1,250,250,1,0",
+                "s2,d2,b.jpg,head,age_1,0.5,0.5,1,1,250,250,0,1",
+                "s3,d3,c.jpg,head,,0.5,0.5,0.01,0.01,250,250,0,0",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    original = source.read_text(encoding="utf-8")
+    dataset = _Dataset()
+    dataset.attribute_columns = ["attr_age_0", "attr_age_1"]
+    dataset.csv_paths = [source]
+    dataset.sample_path_table = pd.DataFrame({"detection_id": ["d1", "d2"]})
+    trainer, _experiment = _trainer(tmp_path, "test_dataloaders")
+    trainer.test_dataloaders.dataset = dataset
+    callback = SaveAttributeClassifierTestEvaluationCallback(save_dir=str(tmp_path / "run"), max_per_bucket=0)
+    callback._thresholds = np.array([0.42, np.nan])
+    scored = [
+        ("/data/a.jpg", [1, 0], [1, 0], [0.9, 0.2]),
+        ("/data/b.jpg", [0, 1], [0, 1], [0.1, 0.8]),
+    ]
+    for index, sample in enumerate(scored):
+        outputs, batch = _batch(*sample)
+        callback.on_test_batch_end(trainer, SimpleNamespace(global_step=1), outputs, batch, index)
+    callback.on_test_end(trainer, SimpleNamespace(global_step=1, logger=trainer.logger))
+
+    assert source.read_text(encoding="utf-8") == original
+    table = pd.read_csv(tmp_path / "run" / source.name, dtype=str, keep_default_na=False)
+    assert list(table.columns) == [
+        "sample_id",
+        "detection_id",
+        "path_img",
+        "label",
+        "tags",
+        "cx",
+        "cy",
+        "w",
+        "h",
+        "img_w",
+        "img_h",
+        "attr_age_0",
+        "attr_age_1",
+        "pred_attr_age_0",
+        "pred_attr_age_1",
+        "threshold_attr_age_0",
+        "threshold_attr_age_1",
+    ]
+    by_id = table.set_index("detection_id")
+    assert by_id.loc["d1", "pred_attr_age_0"] == "0.9"
+    assert by_id.loc["d1", "pred_attr_age_1"] == "0.2"
+    assert by_id.loc["d1", "attr_age_0"] == "1"
+    assert by_id.loc["d1", "path_img"] == "a.jpg"
+    assert by_id.loc["d2", "pred_attr_age_1"] == "0.8"
+    assert by_id.loc["d3", "pred_attr_age_0"] == ""
+    assert by_id.loc["d3", "pred_attr_age_1"] == ""
+    assert set(table["threshold_attr_age_0"]) == {"0.42"}
+    assert set(table["threshold_attr_age_1"]) == {""}

@@ -4,6 +4,11 @@ trainer:
   max_epochs: 30
   accelerator: auto
   callbacks:
+  # test / predict 把逐图结果、逐类指标和错分图写到本次 log_dir。每个错分对最多 8 张图。
+  - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestPredictVisualizationCallback
+    init_args:
+      test_only_save_mistake: true
+      max_per_pair: 8
   - class_path: lightning.pytorch.callbacks.EarlyStopping
     init_args:
       monitor: val_loss

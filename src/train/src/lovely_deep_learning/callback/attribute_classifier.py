@@ -6,7 +6,8 @@
 - ``LogAttributeClassifierTrainValVisualizationCallback``：``fit`` 里每个 epoch
   从训练和验证各抽一个 batch，再抽几张脸写入 TensorBoard，不落盘。
 - ``SaveAttributeClassifierTestEvaluationCallback``：测试时按属性保存误报和漏报、
-  每张图的概率、逐属性分析表，以及 AP 与训练阳性数的对照表。只落盘。
+  每张图的概率、逐属性分析表，以及 AP 与训练阳性数的对照表。另把每张测试表
+  扩成带 ``pred_`` 概率和 ``threshold_`` 推荐阈值的副本，写到日志目录。只落盘。
 - ``SaveAttributeClassifierPredictVisualizationCallback``：预测时保存图片和概率表。
   有标签时对照真值；没有标签时只标出预测为 1 的属性。只落盘。
 
@@ -16,6 +17,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 from pathlib import Path
 from typing import Any
@@ -718,6 +720,7 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
         {root}/test/{属性}/fp/*.jpg
         {root}/test/{属性}/fn/*.jpg
         {root}/test_attribute_probs.csv
+        {root}/<原测试表文件名>.csv
         {root}/per_attribute_metrics.csv
         {root}/per_attribute_metrics.png
         {root}/test_metric_summary.csv
@@ -752,6 +755,8 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
             print("Warning: test batch has no attribute labels, skip error images")
             return
         self._counts.update(pred, target, probs)
+        for index in range(probs.shape[0]):
+            self._score_rows.append(np.asarray(probs[index].detach().cpu(), dtype=np.float64).reshape(-1))
         decision = _decision_at_thresholds(probs, self._thresholds, pred)
         root = self._root(trainer)
         display = [attribute_display_name(name) for name in names]
@@ -777,6 +782,9 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
         if not _is_rank_zero(trainer):
             return
         root = self._root(trainer)
+        dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
+        if root is not None and self._score_rows:
+            _write_expanded_prediction_csvs(root, dataset, self._score_rows, self._thresholds)
         if root is None or not self._rows:
             return
         csv_path = root / "test_attribute_probs.csv"
@@ -784,7 +792,6 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
         print(f"属性概率已保存到: {csv_path}")
         if self._counts.count == 0 or self._counts.correct is None:
             return
-        dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
         names = _column_names(dataset, int(self._counts.correct.shape[0]))
         if names is None:
             return
@@ -809,6 +816,7 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
 
     def _reset_run_state(self) -> None:
         self._rows = []
+        self._score_rows: list[np.ndarray] = []
         self._counts = AttributeCount()
         self._saved: dict[tuple[int, str], int] = {}
         self._root_ready = False
@@ -954,6 +962,110 @@ def _result_row(path: str, names: list[str], probs, pred, target) -> dict[str, A
         if target_b is not None:
             row[f"gt_{name}"] = int(target_b[index])
     return row
+
+
+def _format_optional_float(value: object) -> str:
+    """Format a finite number. Empty when the value is missing."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return ""
+    if not np.isfinite(number):
+        return ""
+    return format(number, ".6f").rstrip("0").rstrip(".")
+
+
+def _write_expanded_prediction_csvs(
+    root: Path,
+    dataset,
+    score_rows: list[np.ndarray],
+    thresholds: np.ndarray | None,
+) -> None:
+    """Copy each source test CSV and append probability and threshold columns.
+
+    Rows the model did not score keep an empty probability. A missing threshold
+    stays empty so a later reader can use 0.5. Source files are not modified.
+    """
+    table = getattr(dataset, "sample_path_table", None)
+    csv_paths = [Path(path) for path in (getattr(dataset, "csv_paths", []) or [])]
+    names = list(getattr(dataset, "attribute_columns", []) or [])
+    if table is None or not csv_paths or not names:
+        print("Warning: 测试集没有原表，跳过预测表")
+        return
+    if "detection_id" not in getattr(table, "columns", []):
+        print("Warning: 测试表没有 detection_id，跳过预测表")
+        return
+    if len(table) != len(score_rows):
+        print(f"Warning: 预测行数 {len(score_rows)} 与筛后框数 {len(table)} 不一致，跳过预测表")
+        return
+    if any(len(row) != len(names) for row in score_rows):
+        print("Warning: 预测宽度与属性列不一致，跳过预测表")
+        return
+    if thresholds is None or len(thresholds) != len(names):
+        threshold_text = [""] * len(names)
+    else:
+        threshold_text = [_format_optional_float(value) for value in thresholds]
+    scored: dict[str, np.ndarray] = {}
+    duplicated: set[str] = set()
+    for detection_id, scores in zip(table["detection_id"].astype(str), score_rows):
+        if detection_id in duplicated:
+            continue
+        if detection_id in scored:
+            print(f"Warning: detection_id 重复，该框不写概率: {detection_id}")
+            duplicated.add(detection_id)
+            del scored[detection_id]
+            continue
+        scored[detection_id] = scores
+    used_names: set[str] = set()
+    for csv_path in csv_paths:
+        _write_one_expanded_csv(root, csv_path, names, scored, threshold_text, used_names)
+
+
+def _write_one_expanded_csv(
+    root: Path,
+    csv_path: Path,
+    names: list[str],
+    scored: dict[str, np.ndarray],
+    threshold_text: list[str],
+    used_names: set[str],
+) -> None:
+    """Write one expanded copy. Refuse to replace the source file."""
+    if not csv_path.is_file():
+        print(f"Warning: 测试表不存在，跳过预测表: {csv_path}")
+        return
+    out_name = csv_path.name
+    if out_name in used_names:
+        out_name = f"{csv_path.parent.name}_{csv_path.name}"
+    used_names.add(out_name)
+    out_path = root / out_name
+    if out_path.resolve() == csv_path.resolve():
+        print(f"Warning: 预测表与原表路径相同，拒绝覆盖: {csv_path}")
+        return
+    pred_columns = [f"pred_{name}" for name in names]
+    threshold_columns = [f"threshold_{name}" for name in names]
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        fieldnames = list(reader.fieldnames or [])
+        source_rows = list(reader)
+    if "detection_id" not in fieldnames:
+        print(f"Warning: 测试表没有 detection_id，跳过预测表: {csv_path}")
+        return
+    collision = [name for name in pred_columns + threshold_columns if name in fieldnames]
+    if collision:
+        print(f"Warning: 测试表已有预测列，跳过: {', '.join(collision)}")
+        return
+    for row in source_rows:
+        detection_id = (row.get("detection_id") or "").strip()
+        scores = scored.get(detection_id)
+        for index, column in enumerate(pred_columns):
+            row[column] = "" if scores is None else _format_optional_float(scores[index])
+        for index, column in enumerate(threshold_columns):
+            row[column] = threshold_text[index]
+    with out_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=[*fieldnames, *pred_columns, *threshold_columns])
+        writer.writeheader()
+        writer.writerows(source_rows)
+    print(f"预测表已保存到: {out_path}")
 
 
 def _divide(num, den) -> np.ndarray:

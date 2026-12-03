@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pandas as pd
 import torch
 
 from lovely_deep_learning.callback.image_classifier import (
@@ -85,8 +86,40 @@ def test_test_end_writes_matrix_and_groups_mistakes(tmp_path):
     assert mistake_0.is_file()
     assert mistake_1.is_file()
     assert not (tmp_path / "test" / "head-age_0__head-age_0").exists()
+
+    capped = SaveImageClassifierTestPredictVisualizationCallback(
+        save_dir=str(tmp_path / "capped"),
+        test_only_save_mistake=True,
+        max_per_pair=1,
+    )
+    capped.on_test_batch_end(
+        trainer, module, *_sample("/data/a.jpg", 0, "head-age_0", 1), 0
+    )
+    capped.on_test_batch_end(
+        trainer, module, *_sample("/data/b.jpg", 0, "head-age_0", 1), 1
+    )
+    capped.on_test_end(trainer, module)
+    pair_dir = tmp_path / "capped" / "test" / "head-age_0__head-age_1"
+    assert len(list(pair_dir.glob("*.jpg"))) == 1
+    capped_rows = pd.read_csv(tmp_path / "capped" / "test_results.csv")
+    assert len(capped_rows) == 2
+    assert capped_rows.loc[1, "save_path"] == "" or pd.isna(capped_rows.loc[1, "save_path"])
+
     assert experiment.images and experiment.images[0][0] == "test/confusion_matrix"
     assert experiment.images[0][2] == 3
+
+    detail = pd.read_csv(tmp_path / "per_class_metrics.csv").set_index("class_id")
+    summary = pd.read_csv(tmp_path / "test_metric_summary.csv").iloc[0]
+    assert detail.loc[0, "class_name"] == "head-age_0"
+    assert detail.loc[0, "support"] == 2
+    assert detail.loc[0, "precision"] == 1.0
+    assert detail.loc[0, "recall"] == 0.5
+    assert detail.loc[1, "f1"] == 0.0
+    assert pd.isna(detail.loc[2, "recall"])
+    assert summary["count"] == 3
+    assert summary["accuracy"] == round(1 / 3, 4)
+    rows = pd.read_csv(tmp_path / "test_results.csv")
+    assert list(rows["class_id_pred"]) == [0, 1, 2]
 
     saved = cv2.imread(str(mistake_0))
     border = error_pair_bgr(0, 1)

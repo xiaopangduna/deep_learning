@@ -285,6 +285,106 @@ def class_names_for_ids(
     return [str(mapping.get(i, i)) for i in range(count)]
 
 
+def confusion_counts(
+    target_ids: list[int],
+    pred_ids: list[int],
+    num_classes: int,
+) -> np.ndarray:
+    """行是真值、列是预测，单元格为样本数。"""
+    from torchmetrics.classification import MulticlassConfusionMatrix
+
+    return (
+        MulticlassConfusionMatrix(num_classes=num_classes)(
+            torch.tensor(pred_ids, dtype=torch.long),
+            torch.tensor(target_ids, dtype=torch.long),
+        )
+        .detach()
+        .cpu()
+        .to(torch.int64)
+        .numpy()
+    )
+
+
+def _rate(numerator: int, denominator: int) -> float | None:
+    if denominator <= 0:
+        return None
+    return float(numerator) / float(denominator)
+
+
+def _f1(precision: float | None, recall: float | None) -> float | None:
+    if precision is None or recall is None:
+        return None
+    total = precision + recall
+    if total <= 0:
+        return 0.0
+    return 2.0 * precision * recall / total
+
+
+def _round_rate(value: float | None) -> float | None:
+    if value is None or not np.isfinite(value):
+        return None
+    return round(float(value), 4)
+
+
+def _macro_mean(values: list[float | None]) -> float | None:
+    finite = [float(value) for value in values if value is not None and np.isfinite(value)]
+    if not finite:
+        return None
+    return round(float(np.mean(finite)), 4)
+
+
+def classification_tables(
+    target_ids: list[int],
+    pred_ids: list[int],
+    class_names: list[str],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """逐类精确率、召回率、F1，以及全体准确率和宏平均。
+
+    某类分母为 0 时该项留空，并且不进入宏平均。``support`` 是该类真值数，
+    ``predicted`` 是预测成该类的样本数。
+    """
+    counts = confusion_counts(target_ids, pred_ids, len(class_names))
+    rows: list[dict[str, Any]] = []
+    precisions: list[float | None] = []
+    recalls: list[float | None] = []
+    f1_scores: list[float | None] = []
+    for index, name in enumerate(class_names):
+        support = int(counts[index].sum())
+        predicted = int(counts[:, index].sum())
+        true_positive = int(counts[index, index])
+        precision = _rate(true_positive, predicted)
+        recall = _rate(true_positive, support)
+        f1 = _f1(precision, recall)
+        precisions.append(precision)
+        recalls.append(recall)
+        f1_scores.append(f1)
+        rows.append(
+            {
+                "class_id": index,
+                "class_name": name,
+                "precision": _round_rate(precision),
+                "recall": _round_rate(recall),
+                "f1": _round_rate(f1),
+                "support": support,
+                "predicted": predicted,
+            }
+        )
+    total = len(target_ids)
+    correct = int(np.trace(counts))
+    summary = pd.DataFrame(
+        [
+            {
+                "accuracy": None if total <= 0 else round(correct / total, 4),
+                "macro_precision": _macro_mean(precisions),
+                "macro_recall": _macro_mean(recalls),
+                "macro_f1": _macro_mean(f1_scores),
+                "count": total,
+            }
+        ]
+    )
+    return pd.DataFrame(rows), summary
+
+
 def write_confusion_matrix_png(
     target_ids: list[int],
     pred_ids: list[int],
@@ -298,19 +398,9 @@ def write_confusion_matrix_png(
         matplotlib.use("Agg", force=True)
     import matplotlib.pyplot as plt
     import seaborn as sns
-    from torchmetrics.classification import MulticlassConfusionMatrix
 
     num_classes = len(class_names)
-    counts = (
-        MulticlassConfusionMatrix(num_classes=num_classes)(
-            torch.tensor(pred_ids, dtype=torch.long),
-            torch.tensor(target_ids, dtype=torch.long),
-        )
-        .detach()
-        .cpu()
-        .to(torch.int64)
-        .numpy()
-    )
+    counts = confusion_counts(target_ids, pred_ids, num_classes)
     fig, ax = plt.subplots(
         figsize=(max(6.0, 0.9 * num_classes + 2), max(5.0, 0.9 * num_classes + 2))
     )
@@ -340,7 +430,7 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
     **触发时机**
 
     - :meth:`on_test_batch_end`：累计真值 / 预测 id；错分样本按 ``{真值}__{预测}`` 写图
-    - :meth:`on_test_end`：写混淆矩阵图，并 ``add_image`` 到 TensorBoard
+    - :meth:`on_test_end`：写混淆矩阵、逐类指标和汇总表，并把混淆矩阵 ``add_image`` 到 TensorBoard
     - :meth:`on_predict_batch_end`：无 GT，写预测图
     - ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``（本次 test / predict 的日志目录）
 
@@ -363,6 +453,8 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
     **目录结构**（根目录为 ``save_dir``，缺省为 ``trainer.log_dir``）::
 
         {root}/confusion_matrix.png
+        {root}/per_class_metrics.csv
+        {root}/test_metric_summary.csv
         {root}/test/{gt}__{pred}/*.jpg
         {root}/test_results.csv
         {root}/predict/*.jpg
@@ -371,17 +463,28 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
     **参数**
 
     ``test_only_save_mistake=True`` 时，test 阶段仅保存预测错误样本图。
+    ``max_per_pair`` 限制每个 ``(真值, 预测)`` 目录的图片张数；省略时不限制。
+    逐图 CSV 和指标表始终覆盖全部测试样本。
     错分图带按 ``(class_id, class_id_pred)`` 固定的边框色。
     """
 
-    def __init__(self, save_dir: str | None = None, test_only_save_mistake: bool = True):
+    def __init__(
+        self,
+        save_dir: str | None = None,
+        test_only_save_mistake: bool = True,
+        max_per_pair: int | None = None,
+    ):
         """
         Args:
             save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
             test_only_save_mistake: 测试时是否仅保存预测错误样本图。
+            max_per_pair: 每个真值-预测目录最多保存的图片数。为 ``None`` 时不限制。
         """
         super().__init__()
+        if max_per_pair is not None and int(max_per_pair) < 0:
+            raise ValueError(f"max_per_pair 不能为负，收到 {max_per_pair}")
         self.test_only_save_mistake = test_only_save_mistake
+        self.max_per_pair = None if max_per_pair is None else int(max_per_pair)
         self._configured_save_dir = Path(save_dir) if save_dir else None
         self.save_dir: Path | None = None
         self.save_dir_test: Path | None = None
@@ -391,6 +494,7 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
         self.csv_table_pred: list[dict[str, Any]] = []
         self._test_target_ids: list[int] = []
         self._test_pred_ids: list[int] = []
+        self._saved_pairs: dict[tuple[str, str], int] = {}
 
     def _prepare_output_dirs(self, trainer) -> bool:
         if self._dirs_ready:
@@ -472,12 +576,16 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
                 )
 
             save_path = ""
-            if not (self.test_only_save_mistake and is_correct):
+            pair_key = (cur_class_name, cur_class_name_pred)
+            saved = self._saved_pairs.get(pair_key, 0)
+            under_cap = self.max_per_pair is None or saved < self.max_per_pair
+            if not (self.test_only_save_mistake and is_correct) and under_cap:
                 pair_dir = self.save_dir_test / error_pair_dirname(
                     cur_class_name, cur_class_name_pred
                 )
                 save_path = str(unique_jpg_path(pair_dir, img_path.stem))
                 cv2.imwrite(save_path, img_np)
+                self._saved_pairs[pair_key] = saved + 1
 
             self.csv_table_test.append(
                 {
@@ -495,6 +603,7 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
         self.csv_table_test = []
         self._test_target_ids = []
         self._test_pred_ids = []
+        self._saved_pairs = {}
         return super().on_test_epoch_start(trainer, pl_module)
 
     def on_test_end(self, trainer, pl_module):
@@ -519,7 +628,18 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
                     pl_module,
                     cv2.cvtColor(matrix_bgr, cv2.COLOR_BGR2RGB),
                 )
+            detail, summary = classification_tables(
+                self._test_target_ids,
+                self._test_pred_ids,
+                class_names,
+            )
+            detail_path = self.save_dir / "per_class_metrics.csv"
+            summary_path = self.save_dir / "test_metric_summary.csv"
+            detail.to_csv(detail_path, index=False)
+            summary.to_csv(summary_path, index=False)
             print(f"混淆矩阵已保存到: {matrix_path}")
+            print(f"逐类指标已保存到: {detail_path}")
+            print(f"测试汇总已保存到: {summary_path}")
             print(f"测试图片已保存到: {self.save_dir_test}")
         if self.csv_table_test and self.save_dir is not None:
             df = pd.DataFrame(self.csv_table_test)
