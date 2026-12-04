@@ -142,6 +142,18 @@ def test_write_labels_is_five_columns_and_empty_file(tmp_path, prelabel):
     assert stats.failed == 1
 
 
+def test_suppress_overlapping_drops_contained_box_and_keeps_separate_ones(prelabel):
+    large = (0, 0.5, 0.5, 0.6, 0.6)
+    inner = (0, 0.5, 0.5, 0.3, 0.3)
+    other = (0, 0.9, 0.9, 0.1, 0.1)
+    kept = prelabel.suppress_overlapping([inner, large, other])
+    assert kept[0] == large
+    assert other in kept
+    assert inner not in kept
+    by_score = prelabel.suppress_overlapping([large, inner], scores=[0.2, 0.9])
+    assert by_score == [inner]
+
+
 def test_same_directory_is_rejected(tmp_path, prelabel):
     (tmp_path / "a.jpg").write_bytes(b"")
     with pytest.raises(ValueError, match="标签目录不能和图片目录相同"):

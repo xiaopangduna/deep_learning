@@ -42,6 +42,7 @@ DEFAULT_CONF = 0.25
 DEFAULT_IOU = 0.5
 DEFAULT_IMGSZ = 640
 DEFAULT_BATCH = 1
+DEFAULT_DEDUPE_COVER = 0.8
 Box = tuple[int, float, float, float, float]
 
 
@@ -113,15 +114,26 @@ def nonnegative_int(value: str) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """解析命令行。"""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--images-dir", required=True, type=Path)
+    parser.add_argument("--images-dir", type=Path)
     parser.add_argument("--label-dir", required=True, type=Path)
-    parser.add_argument("--model", required=True, choices=sorted(MODELS))
-    parser.add_argument("--classes", required=True, type=comma_names)
+    parser.add_argument("--model", choices=sorted(MODELS))
+    parser.add_argument("--classes", type=comma_names)
     parser.add_argument("--conf", default=DEFAULT_CONF, type=unit_interval)
     parser.add_argument("--iou", default=DEFAULT_IOU, type=unit_interval)
     parser.add_argument("--imgsz", default=DEFAULT_IMGSZ, type=positive_int)
     parser.add_argument("--batch", default=DEFAULT_BATCH, type=positive_int)
     parser.add_argument("--min-side-px", default=0, type=nonnegative_int)
+    parser.add_argument(
+        "--dedupe-cover",
+        default=DEFAULT_DEDUPE_COVER,
+        type=unit_interval,
+        help="同一类别里，小框有这么多面积落在另一个框内就删掉分低（或更小）的那个。0 表示不去重。",
+    )
+    parser.add_argument(
+        "--dedupe-from",
+        type=Path,
+        help="只对这个目录里已有的 YOLO txt 去重，写到 --label-dir。不跑模型。",
+    )
     parser.add_argument("--device", default="", help="交给 Ultralytics 的设备，例如 0 或 cpu。空则自动。")
     return parser.parse_args(argv)
 
@@ -260,6 +272,87 @@ def boxes_from_xyxy(
         ])
         kept_ids.append(int(class_id))
     return boxes_from_normalized(normalized, kept_ids, img_w, img_h, n_classes, 0)
+
+
+def box_area(box: Box) -> float:
+    """归一化框的面积。"""
+    return box[3] * box[4]
+
+
+def intersection_over_smaller(a: Box, b: Box) -> float:
+    """交集面积除以较小框的面积。一个框套住另一个时接近 1，交并比仍然可以不高。"""
+    if a[0] != b[0]:
+        return 0.0
+    ax1, ay1, ax2, ay2 = a[1] - a[3] / 2.0, a[2] - a[4] / 2.0, a[1] + a[3] / 2.0, a[2] + a[4] / 2.0
+    bx1, by1, bx2, by2 = b[1] - b[3] / 2.0, b[2] - b[4] / 2.0, b[1] + b[3] / 2.0, b[2] + b[4] / 2.0
+    width = min(ax2, bx2) - max(ax1, bx1)
+    height = min(ay2, by2) - max(ay1, by1)
+    if width <= 0.0 or height <= 0.0:
+        return 0.0
+    smaller = min(box_area(a), box_area(b))
+    if smaller <= 0.0:
+        return 0.0
+    return width * height / smaller
+
+
+def suppress_overlapping(
+    boxes: list[Box],
+    min_cover: float = DEFAULT_DEDUPE_COVER,
+    scores: list[float] | None = None,
+) -> list[Box]:
+    """去掉同一类别里基本重合的框。
+
+    小框面积有 ``min_cover`` 落在另一个框里就视为同一个目标。有分数时留下高分的，
+    否则留下较大的。``min_cover`` 为 0 时原样返回。
+    """
+    if min_cover <= 0.0 or len(boxes) < 2:
+        return list(boxes)
+    if scores is None:
+        order = sorted(range(len(boxes)), key=lambda index: box_area(boxes[index]), reverse=True)
+    else:
+        order = sorted(range(len(boxes)), key=lambda index: scores[index], reverse=True)
+    kept: list[Box] = []
+    for index in order:
+        box = boxes[index]
+        if any(intersection_over_smaller(box, other) >= min_cover for other in kept):
+            continue
+        kept.append(box)
+    return kept
+
+
+def parse_yolo_boxes(text: str) -> list[Box]:
+    """读 5 列 YOLO 文本。空文本返回空列表。"""
+    boxes: list[Box] = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) != 5:
+            continue
+        class_id = int(float(parts[0]))
+        cx, cy, width, height = (float(part) for part in parts[1:])
+        boxes.append((class_id, cx, cy, width, height))
+    return boxes
+
+
+def dedupe_label_dir(src: Path, dst: Path, min_cover: float = DEFAULT_DEDUPE_COVER) -> tuple[PrelabelStats, int]:
+    """把已有 YOLO txt 去掉重合框后写入另一个目录。返回统计和删掉的框数。"""
+    if not src.is_dir():
+        raise FileNotFoundError(f"缺少标签目录：{src}")
+    if src.resolve() == dst.resolve():
+        raise ValueError("去重后的目录不能和原目录相同")
+    dst.mkdir(parents=True, exist_ok=True)
+    stats = PrelabelStats()
+    removed = 0
+    for path in sorted(src.glob("*.txt")):
+        boxes = parse_yolo_boxes(path.read_text(encoding="utf-8"))
+        kept = suppress_overlapping(boxes, min_cover)
+        removed += len(boxes) - len(kept)
+        (dst / path.name).write_text(format_label(kept), encoding="utf-8")
+        stats.images += 1
+        if kept:
+            stats.boxes += len(kept)
+        else:
+            stats.empty += 1
+    return stats, removed
 
 
 def format_label(boxes: Iterable[Box]) -> str:
@@ -415,8 +508,18 @@ def detection_labels(result: dict) -> list:
     return list(result.get("labels") or [])
 
 
-def predict_gdino_image(processor, model, image_path: Path, classes: list[str], prompt: str, conf: float, min_side_px: float, device: str) -> list[Box]:
-    """对一张图跑 Grounding DINO。"""
+def predict_gdino_image(
+    processor,
+    model,
+    image_path: Path,
+    classes: list[str],
+    prompt: str,
+    conf: float,
+    min_side_px: float,
+    device: str,
+    dedupe_cover: float,
+) -> list[Box]:
+    """对一张图跑 Grounding DINO，并去掉基本重合的框。"""
     import torch
     from PIL import Image
 
@@ -429,15 +532,20 @@ def predict_gdino_image(processor, model, image_path: Path, classes: list[str], 
         outputs = model(**inputs)
     result = postprocess_grounded(processor, outputs, inputs.get("input_ids"), (img_h, img_w), conf)
     labels = detection_labels(result)
-    xyxy = []
-    class_ids = []
-    for box, label in zip(result["boxes"].tolist(), labels):
+    raw_scores = result["scores"].tolist() if result.get("scores") is not None else []
+    pixel_boxes: list[Box] = []
+    scores: list[float] = []
+    for index, (raw_box, label) in enumerate(zip(result["boxes"].tolist(), labels)):
         class_id = class_id_from_detection_label(label, classes)
         if class_id is None:
             logger.warning("忽略无法对应的类别 %r：%s", label, image_path)
             continue
-        xyxy.append(box)
-        class_ids.append(class_id)
+        x1, y1, x2, y2 = (float(value) for value in raw_box)
+        pixel_boxes.append((class_id, (x1 + x2) / 2.0, (y1 + y2) / 2.0, x2 - x1, y2 - y1))
+        scores.append(float(raw_scores[index]) if index < len(raw_scores) else 0.0)
+    kept = suppress_overlapping(pixel_boxes, dedupe_cover, scores)
+    xyxy = [(cx - width / 2.0, cy - height / 2.0, cx + width / 2.0, cy + height / 2.0) for _, cx, cy, width, height in kept]
+    class_ids = [class_id for class_id, *_ in kept]
     return boxes_from_xyxy(xyxy, class_ids, img_w, img_h, len(classes), min_side_px)
 
 
@@ -448,17 +556,18 @@ def predict_gdino(
     conf: float,
     device: str,
     min_side_px: float,
+    dedupe_cover: float,
 ) -> dict[str, list[Box]]:
     """逐张跑 Grounding DINO。失败的图不进入结果。"""
     device_name = torch_device(device)
     processor, model = load_gdino(spec.weights, device_name)
     prompt = grounding_prompt(classes)
-    logger.info("gdino 提示 %r，设备 %s", prompt, device_name)
+    logger.info("gdino 提示 %r，设备 %s，重合覆盖 %.2f", prompt, device_name, dedupe_cover)
     predicted: dict[str, list[Box]] = {}
     for index, image_path in enumerate(images, start=1):
         try:
             predicted[image_path.stem] = predict_gdino_image(
-                processor, model, image_path, classes, prompt, conf, min_side_px, device_name,
+                processor, model, image_path, classes, prompt, conf, min_side_px, device_name, dedupe_cover,
             )
         except Exception:
             logger.exception("标注失败：%s", image_path)
@@ -478,6 +587,7 @@ def predict(
     batch: int,
     device: str,
     min_side_px: float,
+    dedupe_cover: float,
 ) -> dict[str, list[Box]]:
     """按模型家族分发。"""
     if spec.family in {"yoloworld", "yoloe"}:
@@ -491,8 +601,8 @@ def predict(
         if imgsz != DEFAULT_IMGSZ:
             logger.warning("gdino 使用模型自带分辨率，忽略 --imgsz %s", imgsz)
         if iou != DEFAULT_IOU:
-            logger.warning("gdino 使用模型自带的框抑制，忽略 --iou %s", iou)
-        return predict_gdino(spec, images, classes, conf, device, min_side_px)
+            logger.warning("gdino 的重合框用 --dedupe-cover，不用 --iou %s", iou)
+        return predict_gdino(spec, images, classes, conf, device, min_side_px, dedupe_cover)
     raise ValueError(f"未知模型家族：{spec.family}")
 
 
@@ -507,6 +617,7 @@ def prelabel(
     batch: int = DEFAULT_BATCH,
     device: str = "",
     min_side_px: float = 0,
+    dedupe_cover: float = DEFAULT_DEDUPE_COVER,
 ) -> PrelabelStats:
     """读一层图片，写出 YOLO txt。"""
     spec = MODELS.get(model_name)
@@ -521,7 +632,9 @@ def prelabel(
     if subdirs:
         logger.warning("忽略 %s 个子目录，只标注这一层：%s", subdirs, images_dir)
     logger.info("模型 %s 权重 %s 类别 %s", model_name, spec.weights, ",".join(classes))
-    predicted = predict(spec, images_dir, images, classes, conf, iou, imgsz, batch, device, min_side_px)
+    predicted = predict(
+        spec, images_dir, images, classes, conf, iou, imgsz, batch, device, min_side_px, dedupe_cover,
+    )
     stats = write_labels(images, label_dir, predicted)
     stats.ignored_subdirs = subdirs
     return stats
@@ -532,6 +645,19 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = parse_args(argv)
     try:
+        if args.dedupe_from is not None:
+            stats, removed = dedupe_label_dir(args.dedupe_from, args.label_dir, args.dedupe_cover)
+            logger.info(
+                "去掉重合框 %s。图片 %s，框 %s，空标签 %s，标签目录 %s",
+                removed,
+                stats.images,
+                stats.boxes,
+                stats.empty,
+                args.label_dir,
+            )
+            return 0
+        if args.images_dir is None or args.model is None or args.classes is None:
+            raise ValueError("预标注需要 --images-dir、--model 和 --classes")
         stats = prelabel(
             images_dir=args.images_dir,
             label_dir=args.label_dir,
@@ -543,6 +669,7 @@ def main(argv: list[str] | None = None) -> int:
             batch=args.batch,
             device=args.device,
             min_side_px=args.min_side_px,
+            dedupe_cover=args.dedupe_cover,
         )
     except (ValueError, FileNotFoundError) as exc:
         logger.error("%s", exc)
