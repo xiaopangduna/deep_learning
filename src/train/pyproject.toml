@@ -30,6 +30,7 @@ dependencies = [
     "fiftyone>=1.22.1",
     "onnxruntime-gpu==1.23.2",
     "h5py>=3.16.0",
+    "transformers>=5.20.2",
 ]
 
 

@@ -61,11 +61,11 @@ data:
     train_csv_paths:
       - datasets/CelebA/public_data_train_tmp_head_age0-3.csv
     val_csv_paths:
-      - datasets/CelebA/public_data_val_tmp_head_age0-3.csv
+      - datasets/CelebA/public_data_test_tmp_head_age0-3.csv
     test_csv_paths:
-      - datasets/CelebA/public_data_train_celeb_a_lfwa_head_age0-3.csv
+      - datasets/CelebA/public_data_test_tmp_head_age0-3.csv
     predict_csv_paths:
-      - datasets/LFWA/public_data_test_lfwa_head_age0-3.csv
+      - datasets/CelebA/public_data_test_tmp_head_age0-3.csv
     attribute_columns:
       - attr_age_0
       - attr_age_1
