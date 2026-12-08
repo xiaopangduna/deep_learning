@@ -39,8 +39,10 @@ data:
   init_args:
     train_csv_paths:
     - /home/huangwenhua/project/dataset/bed/261202_jpg/train.csv
+    - /home/huangwenhua/project/2026_09_baby_monitor_08S/src/bed_classify/dataset/261203/bed_frame/train.csv
     val_csv_paths:
     - /home/huangwenhua/project/dataset/bed/261202_jpg/val.csv
+    - /home/huangwenhua/project/2026_09_baby_monitor_08S/src/bed_classify/dataset/261203/bed_frame/val.csv
     test_csv_paths: []
     predict_csv_paths: []
     batch_size: 64
