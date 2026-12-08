@@ -93,130 +93,130 @@ ln -s /data/lfw/lfw datasets/LFWA/lfw/lfw
 
 ## 标签
 
-训练用 `lfw_att_40.mat` 的 40 个属性。取值已经是 `0` / `1`，列顺序就是下表顺序，名字与 CelebA 的 40 个属性相同。`lfw_att_73.mat` 是另一套 73 个属性，名字带空格，取值也是 `0` / `1`，单独成表，不和这 40 列写进同一个 CSV。`indices_train_test.mat` 是训练/测试划分。CSV 列名是 `attr_` 加英文原名，名字里的空白换成下划线。下表的中文只供对照。
+训练用 `lfw_att_40.mat` 的 40 个属性。取值已经是 `0` / `1`，名字与 CelebA 的 40 个属性相同。下面两张表按眼、鼻、口、耳、头发、其他归类，只供对照。40 属性的 CSV 列顺序仍是 `lfw_att_40.mat` 里 `AttrName` 的原顺序，从 `5_o_Clock_Shadow` 到 `Young`。`lfw_att_73.mat` 是另一套 73 个属性，名字带空格，取值也是 `0` / `1`，单独成表，不和这 40 列写进同一个 CSV。73 属性的 CSV 列顺序仍是该 `.mat` 里 `AttrName` 的原顺序，从 `Male` 到 `Wearing Necklace`。`indices_train_test.mat` 是训练/测试划分。CSV 列名是 `attr_` 加英文原名，名字里的空白换成下划线。
 
 ### `lfw_att_40.mat` 的 40 个属性
 
-| 序号 | 名称 | 中文 |
+| 五官 | 名称 | 中文 |
 |---|---|---|
-| 1 | `5_o_Clock_Shadow` | 胡茬 |
-| 2 | `Arched_Eyebrows` | 拱形眉 |
-| 3 | `Attractive` | 有吸引力 |
-| 4 | `Bags_Under_Eyes` | 眼袋 |
-| 5 | `Bald` | 秃顶 |
-| 6 | `Bangs` | 刘海 |
-| 7 | `Big_Lips` | 厚嘴唇 |
-| 8 | `Big_Nose` | 大鼻子 |
-| 9 | `Black_Hair` | 黑发 |
-| 10 | `Blond_Hair` | 金发 |
-| 11 | `Blurry` | 模糊 |
-| 12 | `Brown_Hair` | 棕发 |
-| 13 | `Bushy_Eyebrows` | 浓眉 |
-| 14 | `Chubby` | 圆胖 |
-| 15 | `Double_Chin` | 双下巴 |
-| 16 | `Eyeglasses` | 戴眼镜 |
-| 17 | `Goatee` | 山羊胡 |
-| 18 | `Gray_Hair` | 灰发 |
-| 19 | `Heavy_Makeup` | 浓妆 |
-| 20 | `High_Cheekbones` | 高颧骨 |
-| 21 | `Male` | 男性 |
-| 22 | `Mouth_Slightly_Open` | 嘴微张 |
-| 23 | `Mustache` | 八字胡 |
-| 24 | `Narrow_Eyes` | 细长眼 |
-| 25 | `No_Beard` | 无胡须 |
-| 26 | `Oval_Face` | 鹅蛋脸 |
-| 27 | `Pale_Skin` | 肤色苍白 |
-| 28 | `Pointy_Nose` | 尖鼻 |
-| 29 | `Receding_Hairline` | 发际线后移 |
-| 30 | `Rosy_Cheeks` | 脸颊红润 |
-| 31 | `Sideburns` | 鬓角 |
-| 32 | `Smiling` | 微笑 |
-| 33 | `Straight_Hair` | 直发 |
-| 34 | `Wavy_Hair` | 波浪发 |
-| 35 | `Wearing_Earrings` | 戴耳环 |
-| 36 | `Wearing_Hat` | 戴帽子 |
-| 37 | `Wearing_Lipstick` | 涂口红 |
-| 38 | `Wearing_Necklace` | 戴项链 |
-| 39 | `Wearing_Necktie` | 戴领带 |
-| 40 | `Young` | 年轻 |
+| 眼 | `Arched_Eyebrows` | 拱形眉 |
+| 眼 | `Bags_Under_Eyes` | 眼袋 |
+| 眼 | `Bushy_Eyebrows` | 浓眉 |
+| 眼 | `Eyeglasses` | 戴眼镜 |
+| 眼 | `Narrow_Eyes` | 细长眼 |
+| 鼻 | `Big_Nose` | 大鼻子 |
+| 鼻 | `Pointy_Nose` | 尖鼻 |
+| 口 | `5_o_Clock_Shadow` | 胡茬 |
+| 口 | `Big_Lips` | 厚嘴唇 |
+| 口 | `Goatee` | 山羊胡 |
+| 口 | `Mouth_Slightly_Open` | 嘴微张 |
+| 口 | `Mustache` | 八字胡 |
+| 口 | `No_Beard` | 无胡须 |
+| 口 | `Smiling` | 微笑 |
+| 口 | `Wearing_Lipstick` | 涂口红 |
+| 耳 | `Wearing_Earrings` | 戴耳环 |
+| 头发 | `Bald` | 秃顶 |
+| 头发 | `Bangs` | 刘海 |
+| 头发 | `Black_Hair` | 黑发 |
+| 头发 | `Blond_Hair` | 金发 |
+| 头发 | `Brown_Hair` | 棕发 |
+| 头发 | `Gray_Hair` | 灰发 |
+| 头发 | `Receding_Hairline` | 发际线后移 |
+| 头发 | `Sideburns` | 鬓角 |
+| 头发 | `Straight_Hair` | 直发 |
+| 头发 | `Wavy_Hair` | 波浪发 |
+| 其他 | `Attractive` | 有吸引力 |
+| 其他 | `Blurry` | 模糊 |
+| 其他 | `Chubby` | 圆胖 |
+| 其他 | `Double_Chin` | 双下巴 |
+| 其他 | `Heavy_Makeup` | 浓妆 |
+| 其他 | `High_Cheekbones` | 高颧骨 |
+| 其他 | `Male` | 男性 |
+| 其他 | `Oval_Face` | 鹅蛋脸 |
+| 其他 | `Pale_Skin` | 肤色苍白 |
+| 其他 | `Rosy_Cheeks` | 脸颊红润 |
+| 其他 | `Wearing_Hat` | 戴帽子 |
+| 其他 | `Wearing_Necklace` | 戴项链 |
+| 其他 | `Wearing_Necktie` | 戴领带 |
+| 其他 | `Young` | 年轻 |
 
 ### `lfw_att_73.mat` 的 73 个属性
 
-| 序号 | 名称 | 中文 |
+| 五官 | 名称 | 中文 |
 |---|---|---|
-| 1 | `Male` | 男性 |
-| 2 | `Asian` | 亚洲人 |
-| 3 | `White` | 白人 |
-| 4 | `Black` | 黑人 |
-| 5 | `Baby` | 婴儿 |
-| 6 | `Child` | 儿童 |
-| 7 | `Youth` | 青年 |
-| 8 | `Middle Aged` | 中年 |
-| 9 | `Senior` | 老年 |
-| 10 | `Black Hair` | 黑发 |
-| 11 | `Blond Hair` | 金发 |
-| 12 | `Brown Hair` | 棕发 |
-| 13 | `Bald` | 秃顶 |
-| 14 | `No Eyewear` | 不戴眼镜 |
-| 15 | `Eyeglasses` | 戴眼镜 |
-| 16 | `Sunglasses` | 戴墨镜 |
-| 17 | `Mustache` | 八字胡 |
-| 18 | `Smiling` | 微笑 |
-| 19 | `Frowning` | 皱眉 |
-| 20 | `Chubby` | 圆胖 |
-| 21 | `Blurry` | 模糊 |
-| 22 | `Harsh Lighting` | 硬光 |
-| 23 | `Flash` | 闪光灯 |
-| 24 | `Soft Lighting` | 柔光 |
-| 25 | `Outdoor` | 户外 |
-| 26 | `Curly Hair` | 卷发 |
-| 27 | `Wavy Hair` | 波浪发 |
-| 28 | `Straight Hair` | 直发 |
-| 29 | `Receding Hairline` | 发际线后移 |
-| 30 | `Bangs` | 刘海 |
-| 31 | `Sideburns` | 鬓角 |
-| 32 | `Fully Visible Forehead` | 额头完全可见 |
-| 33 | `Partially Visible Forehead` | 额头部分可见 |
-| 34 | `Obstructed Forehead` | 额头被挡住 |
-| 35 | `Bushy Eyebrows` | 浓眉 |
-| 36 | `Arched Eyebrows` | 拱形眉 |
-| 37 | `Narrow Eyes` | 细长眼 |
-| 38 | `Eyes Open` | 睁眼 |
-| 39 | `Big Nose` | 大鼻子 |
-| 40 | `Pointy Nose` | 尖鼻 |
-| 41 | `Big Lips` | 厚嘴唇 |
-| 42 | `Mouth Closed` | 闭嘴 |
-| 43 | `Mouth Slightly Open` | 嘴微张 |
-| 44 | `Mouth Wide Open` | 嘴大张 |
-| 45 | `Teeth Not Visible` | 看不见牙齿 |
-| 46 | `No Beard` | 无胡须 |
-| 47 | `Goatee` | 山羊胡 |
-| 48 | `Round Jaw` | 圆下颌 |
-| 49 | `Double Chin` | 双下巴 |
-| 50 | `Wearing Hat` | 戴帽子 |
-| 51 | `Oval Face` | 鹅蛋脸 |
-| 52 | `Square Face` | 方脸 |
-| 53 | `Round Face` | 圆脸 |
-| 54 | `Color Photo` | 彩色照片 |
-| 55 | `Posed Photo` | 摆拍 |
-| 56 | `Attractive Man` | 有吸引力的男性 |
-| 57 | `Attractive Woman` | 有吸引力的女性 |
-| 58 | `Indian` | 印度人 |
-| 59 | `Gray Hair` | 灰发 |
-| 60 | `Bags Under Eyes` | 眼袋 |
-| 61 | `Heavy Makeup` | 浓妆 |
-| 62 | `Rosy Cheeks` | 脸颊红润 |
-| 63 | `Shiny Skin` | 皮肤有光泽 |
-| 64 | `Pale Skin` | 肤色苍白 |
-| 65 | `5 o Clock Shadow` | 胡茬 |
-| 66 | `Strong Nose-Mouth Lines` | 鼻唇沟明显 |
-| 67 | `Wearing Lipstick` | 涂口红 |
-| 68 | `Flushed Face` | 脸发红 |
-| 69 | `High Cheekbones` | 高颧骨 |
-| 70 | `Brown Eyes` | 棕色眼睛 |
-| 71 | `Wearing Earrings` | 戴耳环 |
-| 72 | `Wearing Necktie` | 戴领带 |
-| 73 | `Wearing Necklace` | 戴项链 |
+| 眼 | `Arched Eyebrows` | 拱形眉 |
+| 眼 | `Bags Under Eyes` | 眼袋 |
+| 眼 | `Brown Eyes` | 棕色眼睛 |
+| 眼 | `Bushy Eyebrows` | 浓眉 |
+| 眼 | `Eyeglasses` | 戴眼镜 |
+| 眼 | `Eyes Open` | 睁眼 |
+| 眼 | `Frowning` | 皱眉 |
+| 眼 | `Narrow Eyes` | 细长眼 |
+| 眼 | `No Eyewear` | 不戴眼镜 |
+| 眼 | `Sunglasses` | 戴墨镜 |
+| 鼻 | `Big Nose` | 大鼻子 |
+| 鼻 | `Pointy Nose` | 尖鼻 |
+| 鼻 | `Strong Nose-Mouth Lines` | 鼻唇沟明显 |
+| 口 | `5 o Clock Shadow` | 胡茬 |
+| 口 | `Big Lips` | 厚嘴唇 |
+| 口 | `Goatee` | 山羊胡 |
+| 口 | `Mouth Closed` | 闭嘴 |
+| 口 | `Mouth Slightly Open` | 嘴微张 |
+| 口 | `Mouth Wide Open` | 嘴大张 |
+| 口 | `Mustache` | 八字胡 |
+| 口 | `No Beard` | 无胡须 |
+| 口 | `Smiling` | 微笑 |
+| 口 | `Teeth Not Visible` | 看不见牙齿 |
+| 口 | `Wearing Lipstick` | 涂口红 |
+| 耳 | `Wearing Earrings` | 戴耳环 |
+| 头发 | `Bald` | 秃顶 |
+| 头发 | `Bangs` | 刘海 |
+| 头发 | `Black Hair` | 黑发 |
+| 头发 | `Blond Hair` | 金发 |
+| 头发 | `Brown Hair` | 棕发 |
+| 头发 | `Curly Hair` | 卷发 |
+| 头发 | `Fully Visible Forehead` | 额头完全可见 |
+| 头发 | `Gray Hair` | 灰发 |
+| 头发 | `Obstructed Forehead` | 额头被挡住 |
+| 头发 | `Partially Visible Forehead` | 额头部分可见 |
+| 头发 | `Receding Hairline` | 发际线后移 |
+| 头发 | `Sideburns` | 鬓角 |
+| 头发 | `Straight Hair` | 直发 |
+| 头发 | `Wavy Hair` | 波浪发 |
+| 其他 | `Asian` | 亚洲人 |
+| 其他 | `Attractive Man` | 有吸引力的男性 |
+| 其他 | `Attractive Woman` | 有吸引力的女性 |
+| 其他 | `Baby` | 婴儿 |
+| 其他 | `Black` | 黑人 |
+| 其他 | `Blurry` | 模糊 |
+| 其他 | `Child` | 儿童 |
+| 其他 | `Chubby` | 圆胖 |
+| 其他 | `Color Photo` | 彩色照片 |
+| 其他 | `Double Chin` | 双下巴 |
+| 其他 | `Flash` | 闪光灯 |
+| 其他 | `Flushed Face` | 脸发红 |
+| 其他 | `Harsh Lighting` | 硬光 |
+| 其他 | `Heavy Makeup` | 浓妆 |
+| 其他 | `High Cheekbones` | 高颧骨 |
+| 其他 | `Indian` | 印度人 |
+| 其他 | `Male` | 男性 |
+| 其他 | `Middle Aged` | 中年 |
+| 其他 | `Outdoor` | 户外 |
+| 其他 | `Oval Face` | 鹅蛋脸 |
+| 其他 | `Pale Skin` | 肤色苍白 |
+| 其他 | `Posed Photo` | 摆拍 |
+| 其他 | `Rosy Cheeks` | 脸颊红润 |
+| 其他 | `Round Face` | 圆脸 |
+| 其他 | `Round Jaw` | 圆下颌 |
+| 其他 | `Senior` | 老年 |
+| 其他 | `Shiny Skin` | 皮肤有光泽 |
+| 其他 | `Soft Lighting` | 柔光 |
+| 其他 | `Square Face` | 方脸 |
+| 其他 | `Wearing Hat` | 戴帽子 |
+| 其他 | `Wearing Necklace` | 戴项链 |
+| 其他 | `Wearing Necktie` | 戴领带 |
+| 其他 | `White` | 白人 |
+| 其他 | `Youth` | 青年 |
 
 40 个属性和 73 个属性各写一套 CSV。两套表里有 38 个名字加上 `attr_` 前缀后会变成同一列名，例如 `attr_Male`。放进同一个文件就分不清这列来自哪一套标签。图像、框和训练/验证/测试划分是同一套，实验要换标签时改 YAML 指向的文件名。
 
