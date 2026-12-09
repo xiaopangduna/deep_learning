@@ -13,7 +13,8 @@
     yoloe-s / m / l         yoloe-11{s,m,l}-seg.pt          同级；只用框，不用掩码
     gdino-tiny / gdino-base IDEA-Research/grounding-dino-*  约 4 GB / 8–12 GB
 
-``--imgsz``、``--iou``、``--batch`` 只用于 YOLO-World 和 YOLOE。
+``--imgsz``、``--iou`` 只用于 YOLO-World 和 YOLOE。
+``--batch`` 三类模型都用。gdino 在 CUDA 上用 FP16，输入仍是模型默认最短边 800，忽略 ``--imgsz``。
 gdino 需要已安装的 ``transformers``，本脚本不安装依赖。
 
 示例::
@@ -469,22 +470,25 @@ def torch_device(device: str) -> str:
 
 
 def load_gdino(weights: str, device: str):
-    """加载 Grounding DINO。没装 transformers 时直接说明要装什么。"""
+    """加载 Grounding DINO。CUDA 上用 FP16。没装 transformers 时直接说明要装什么。"""
     try:
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
     except ImportError as exc:
         raise SystemExit(
             "gdino 需要 transformers。在 src/train 下执行：uv add transformers"
         ) from exc
+    import torch
+
     processor = AutoProcessor.from_pretrained(weights)
+    dtype = torch.float16 if device.startswith("cuda") else torch.float32
     model = AutoModelForZeroShotObjectDetection.from_pretrained(weights)
-    model.to(device)
+    model.to(device=device, dtype=dtype)
     model.eval()
     return processor, model
 
 
-def postprocess_grounded(processor, outputs, input_ids, image_hw: tuple[int, int], conf: float) -> dict:
-    """兼容不同 transformers 版本的后处理参数名。"""
+def postprocess_grounded(processor, outputs, input_ids, image_sizes: list[tuple[int, int]], conf: float) -> list:
+    """兼容不同 transformers 版本的后处理参数名。一张图一个结果，顺序与批次一致。"""
     signature = inspect.signature(processor.post_process_grounded_object_detection)
     kwargs: dict = {}
     if "input_ids" in signature.parameters:
@@ -496,9 +500,8 @@ def postprocess_grounded(processor, outputs, input_ids, image_hw: tuple[int, int
     if "text_threshold" in signature.parameters:
         kwargs["text_threshold"] = conf
     if "target_sizes" in signature.parameters:
-        kwargs["target_sizes"] = [image_hw]
-    results = processor.post_process_grounded_object_detection(outputs, **kwargs)
-    return results[0]
+        kwargs["target_sizes"] = image_sizes
+    return list(processor.post_process_grounded_object_detection(outputs, **kwargs))
 
 
 def detection_labels(result: dict) -> list:
@@ -508,29 +511,16 @@ def detection_labels(result: dict) -> list:
     return list(result.get("labels") or [])
 
 
-def predict_gdino_image(
-    processor,
-    model,
-    image_path: Path,
+def boxes_from_grounded_result(
+    result: dict,
     classes: list[str],
-    prompt: str,
-    conf: float,
+    img_w: int,
+    img_h: int,
     min_side_px: float,
-    device: str,
     dedupe_cover: float,
+    image_path: Path,
 ) -> list[Box]:
-    """对一张图跑 Grounding DINO，并去掉基本重合的框。"""
-    import torch
-    from PIL import Image
-
-    with Image.open(image_path) as image:
-        rgb = image.convert("RGB")
-        img_w, img_h = rgb.size
-        inputs = processor(images=rgb, text=prompt, return_tensors="pt")
-    inputs = {key: value.to(device) if hasattr(value, "to") else value for key, value in inputs.items()}
-    with torch.inference_mode():
-        outputs = model(**inputs)
-    result = postprocess_grounded(processor, outputs, inputs.get("input_ids"), (img_h, img_w), conf)
+    """把一张图的 Grounding DINO 结果收成 YOLO 框，并去掉基本重合的框。"""
     labels = detection_labels(result)
     raw_scores = result["scores"].tolist() if result.get("scores") is not None else []
     pixel_boxes: list[Box] = []
@@ -549,6 +539,60 @@ def predict_gdino_image(
     return boxes_from_xyxy(xyxy, class_ids, img_w, img_h, len(classes), min_side_px)
 
 
+def move_gdino_inputs(inputs: dict, device: str, dtype: object) -> dict:
+    """浮点张量按模型 dtype 上设备，其余张量只搬设备。"""
+    import torch
+
+    moved: dict = {}
+    for key, value in inputs.items():
+        if not isinstance(value, torch.Tensor):
+            moved[key] = value
+            continue
+        if value.is_floating_point():
+            moved[key] = value.to(device=device, dtype=dtype)
+        else:
+            moved[key] = value.to(device)
+    return moved
+
+
+def predict_gdino_chunk(
+    processor,
+    model,
+    image_paths: list[Path],
+    classes: list[str],
+    prompt: str,
+    conf: float,
+    min_side_px: float,
+    device: str,
+    dedupe_cover: float,
+) -> dict[str, list[Box]]:
+    """对一批图跑 Grounding DINO。返回 stem 到框的映射。"""
+    import torch
+    from PIL import Image
+
+    rgbs: list[Image.Image] = []
+    sizes: list[tuple[int, int]] = []
+    for image_path in image_paths:
+        with Image.open(image_path) as image:
+            rgb = image.convert("RGB")
+        rgbs.append(rgb)
+        sizes.append((rgb.height, rgb.width))
+    inputs = processor(images=rgbs, text=[prompt] * len(rgbs), return_tensors="pt")
+    dtype = next(model.parameters()).dtype
+    inputs = move_gdino_inputs(inputs, device, dtype)
+    with torch.inference_mode():
+        outputs = model(**inputs)
+    results = postprocess_grounded(processor, outputs, inputs.get("input_ids"), sizes, conf)
+    if len(results) != len(image_paths):
+        raise RuntimeError(f"gdino 返回 {len(results)} 条结果，批次里有 {len(image_paths)} 张图")
+    predicted: dict[str, list[Box]] = {}
+    for image_path, rgb, result in zip(image_paths, rgbs, results):
+        predicted[image_path.stem] = boxes_from_grounded_result(
+            result, classes, rgb.width, rgb.height, min_side_px, dedupe_cover, image_path,
+        )
+    return predicted
+
+
 def predict_gdino(
     spec: ModelSpec,
     images: list[Path],
@@ -557,22 +601,44 @@ def predict_gdino(
     device: str,
     min_side_px: float,
     dedupe_cover: float,
+    batch: int,
 ) -> dict[str, list[Box]]:
-    """逐张跑 Grounding DINO。失败的图不进入结果。"""
+    """按批跑 Grounding DINO。一批失败就改成逐张；单张失败的图不进入结果。"""
+    import torch
+
     device_name = torch_device(device)
     processor, model = load_gdino(spec.weights, device_name)
     prompt = grounding_prompt(classes)
-    logger.info("gdino 提示 %r，设备 %s，重合覆盖 %.2f", prompt, device_name, dedupe_cover)
+    dtype_name = str(next(model.parameters()).dtype).removeprefix("torch.")
+    logger.info(
+        "gdino 提示 %r，设备 %s，%s，batch %s，重合覆盖 %.2f",
+        prompt, device_name, dtype_name, batch, dedupe_cover,
+    )
     predicted: dict[str, list[Box]] = {}
-    for index, image_path in enumerate(images, start=1):
+    done = 0
+    for start in range(0, len(images), batch):
+        chunk = images[start:start + batch]
         try:
-            predicted[image_path.stem] = predict_gdino_image(
-                processor, model, image_path, classes, prompt, conf, min_side_px, device_name, dedupe_cover,
-            )
+            predicted.update(predict_gdino_chunk(
+                processor, model, chunk, classes, prompt, conf, min_side_px, device_name, dedupe_cover,
+            ))
         except Exception:
-            logger.exception("标注失败：%s", image_path)
-        if index % 200 == 0 or index == len(images):
-            logger.info("已处理 %s/%s", index, len(images))
+            if device_name.startswith("cuda"):
+                torch.cuda.empty_cache()
+            if len(chunk) == 1:
+                logger.exception("标注失败：%s", chunk[0])
+            else:
+                logger.exception("这一批失败，改为逐张：%s", ", ".join(path.name for path in chunk))
+                for image_path in chunk:
+                    try:
+                        predicted.update(predict_gdino_chunk(
+                            processor, model, [image_path], classes, prompt, conf, min_side_px, device_name, dedupe_cover,
+                        ))
+                    except Exception:
+                        logger.exception("标注失败：%s", image_path)
+        done += len(chunk)
+        if done == len(images) or done // 200 > (done - len(chunk)) // 200:
+            logger.info("已处理 %s/%s", done, len(images))
     return predicted
 
 
@@ -602,7 +668,7 @@ def predict(
             logger.warning("gdino 使用模型自带分辨率，忽略 --imgsz %s", imgsz)
         if iou != DEFAULT_IOU:
             logger.warning("gdino 的重合框用 --dedupe-cover，不用 --iou %s", iou)
-        return predict_gdino(spec, images, classes, conf, device, min_side_px, dedupe_cover)
+        return predict_gdino(spec, images, classes, conf, device, min_side_px, dedupe_cover, batch)
     raise ValueError(f"未知模型家族：{spec.family}")
 
 

@@ -154,6 +154,48 @@ def test_suppress_overlapping_drops_contained_box_and_keeps_separate_ones(prelab
     assert by_score == [inner]
 
 
+def test_gdino_runs_in_batches_and_retries_one_image(tmp_path, prelabel, monkeypatch):
+    images = []
+    for index in range(5):
+        path = tmp_path / f"a{index}.jpg"
+        path.write_bytes(b"")
+        images.append(path)
+    calls: list[list[str]] = []
+
+    class _Weight:
+        dtype = "float32"
+
+    class _Model:
+        def parameters(self):
+            return iter([_Weight()])
+
+    def fake_load(weights, device):
+        return object(), _Model()
+
+    def fake_chunk(processor, model, image_paths, classes, prompt, conf, min_side_px, device, dedupe_cover):
+        names = [path.name for path in image_paths]
+        calls.append(names)
+        if names == ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg"]:
+            raise RuntimeError("batch failed")
+        return {path.stem: [] for path in image_paths}
+
+    monkeypatch.setattr(prelabel, "load_gdino", fake_load)
+    monkeypatch.setattr(prelabel, "torch_device", lambda device: "cpu")
+    monkeypatch.setattr(prelabel, "predict_gdino_chunk", fake_chunk)
+    predicted = prelabel.predict_gdino(
+        prelabel.MODELS["gdino-tiny"], images, ["head"], 0.25, "cpu", 0, 0.8, batch=4,
+    )
+    assert calls == [
+        ["a0.jpg", "a1.jpg", "a2.jpg", "a3.jpg"],
+        ["a0.jpg"],
+        ["a1.jpg"],
+        ["a2.jpg"],
+        ["a3.jpg"],
+        ["a4.jpg"],
+    ]
+    assert set(predicted) == {path.stem for path in images}
+
+
 def test_same_directory_is_rejected(tmp_path, prelabel):
     (tmp_path / "a.jpg").write_bytes(b"")
     with pytest.raises(ValueError, match="标签目录不能和图片目录相同"):
