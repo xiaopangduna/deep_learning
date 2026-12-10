@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 
 from lovely_deep_learning.callback.image_classifier import (
-    SaveImageClassifierTestPredictVisualizationCallback,
+    SaveImageClassifierTestEvaluationCallback,
     error_pair_bgr,
     error_pair_dirname,
 )
@@ -65,7 +65,7 @@ def test_test_end_writes_matrix_and_groups_mistakes(tmp_path):
         test_dataloaders=SimpleNamespace(dataset=_Dataset()),
     )
     module = SimpleNamespace(global_step=3)
-    cb = SaveImageClassifierTestPredictVisualizationCallback(
+    cb = SaveImageClassifierTestEvaluationCallback(
         save_dir=None, test_only_save_mistake=True
     )
 
@@ -87,7 +87,7 @@ def test_test_end_writes_matrix_and_groups_mistakes(tmp_path):
     assert mistake_1.is_file()
     assert not (tmp_path / "test" / "head-age_0__head-age_0").exists()
 
-    capped = SaveImageClassifierTestPredictVisualizationCallback(
+    capped = SaveImageClassifierTestEvaluationCallback(
         save_dir=str(tmp_path / "capped"),
         test_only_save_mistake=True,
         max_per_pair=1,
@@ -128,3 +128,65 @@ def test_test_end_writes_matrix_and_groups_mistakes(tmp_path):
     assert np.abs(corner - np.array(border)).max() < 40
     other = cv2.imread(str(mistake_1))[0, 0].astype(np.int16)
     assert np.abs(corner - other).max() > 40
+
+
+def test_test_end_writes_expanded_class_csv_without_touching_the_source(tmp_path):
+    source = tmp_path / "data" / "test_celeb_a.csv"
+    source.parent.mkdir()
+    source.write_text(
+        "\n".join(
+            [
+                "sample_id,detection_id,path_img,class_name,class_id,cx,cy,w,h,img_w,img_h",
+                "s1,d1,a.jpg,head-sex_0,0,0.5,0.4,0.2,0.3,250,374",
+                "s2,d2,b.jpg,head-sex_2,1,0.5,0.4,0.2,0.3,250,374",
+                "s3,d3,c.jpg,head-sex_0,0,0.5,0.4,0.01,0.01,250,374",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    original = source.read_text(encoding="utf-8")
+    dataset = _Dataset()
+    dataset.sample_path_table = pd.DataFrame({"detection_id": ["d1", "d2"]})
+    dataset.csv_paths = [source]
+    trainer = SimpleNamespace(
+        log_dir=str(tmp_path / "run"),
+        logger=SimpleNamespace(experiment=_Experiment(), log_dir=str(tmp_path / "run")),
+        loggers=[],
+        test_dataloaders=SimpleNamespace(dataset=dataset),
+    )
+    module = SimpleNamespace(global_step=1)
+    callback = SaveImageClassifierTestEvaluationCallback(save_dir=str(tmp_path / "run"))
+    callback.on_test_batch_end(trainer, module, *_sample("/data/a.jpg", 0, "head-sex_0", 0, 0.91), 0)
+    callback.on_test_batch_end(trainer, module, *_sample("/data/b.jpg", 1, "head-sex_2", 0, 0.2), 1)
+    callback.on_test_end(trainer, module)
+
+    assert source.read_text(encoding="utf-8") == original
+    table = pd.read_csv(tmp_path / "run" / source.name, dtype=str, keep_default_na=False)
+    assert list(table.columns) == [
+        "sample_id",
+        "detection_id",
+        "path_img",
+        "class_name",
+        "class_id",
+        "cx",
+        "cy",
+        "w",
+        "h",
+        "img_w",
+        "img_h",
+        "pred_class_id",
+        "pred_class_name",
+        "pred_confidence",
+    ]
+    by_id = table.set_index("detection_id")
+    assert by_id.loc["d1", "pred_class_id"] == "0"
+    assert by_id.loc["d1", "pred_class_name"] == "head-age_0"
+    assert by_id.loc["d1", "pred_confidence"] == "0.91"
+    assert by_id.loc["d1", "class_id"] == "0"
+    assert by_id.loc["d2", "pred_class_id"] == "0"
+    assert by_id.loc["d2", "pred_class_name"] == "head-age_0"
+    assert by_id.loc["d2", "class_name"] == "head-sex_2"
+    assert by_id.loc["d3", "pred_class_id"] == ""
+    assert by_id.loc["d3", "pred_class_name"] == ""
+    assert by_id.loc["d3", "pred_confidence"] == ""

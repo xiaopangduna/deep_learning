@@ -9,10 +9,13 @@ trainer:
       init_args:
         max_images: 4
         nrow: 2
-    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestPredictVisualizationCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestEvaluationCallback
       init_args:
         save_dir: tmp  # 在测试和预测时使用，保存预测的结果，一般指向logs目录
         test_only_save_mistake: true  
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
+      init_args:
+        save_dir: tmp
     - class_path: lovely_deep_learning.callback.memory_monitor.MemoryMonitorCallback
       init_args:
         save_dir: logs/image_classifiter_IMAGE_NET_mobilenet_v2_fintune/memory

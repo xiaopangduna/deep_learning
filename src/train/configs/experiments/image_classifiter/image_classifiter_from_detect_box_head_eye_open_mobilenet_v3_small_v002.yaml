@@ -10,10 +10,13 @@ trainer:
       init_args:
         max_images: 9
         nrow: 3
-    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestPredictVisualizationCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestEvaluationCallback
       init_args:
         save_dir: null      # null：写入本次 test 的 logger 目录 logs/.../version_N
         test_only_save_mistake: true  # 只保存预测错误的样本，按 真值__预测 分目录
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
+      init_args:
+        save_dir: null
     - class_path: lightning.pytorch.callbacks.EarlyStopping
       init_args:
         monitor: train_loss

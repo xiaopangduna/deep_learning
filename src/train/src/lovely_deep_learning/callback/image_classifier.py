@@ -1,14 +1,16 @@
 """图像分类 Lightning 回调。
 
-- ``Log*TrainVal*``：train / val → TensorBoard 图像
-- ``Save*TestPredict*``：test / predict → 本地目录（标注图 + CSV）
+- ``LogImageClassifierTrainValVisualizationCallback``：train / val → TensorBoard 图像
+- ``SaveImageClassifierTestEvaluationCallback``：测试错分图、指标，以及框级预测表
+- ``SaveImageClassifierPredictVisualizationCallback``：预测图和 ``prediction_results.csv``
 
-两类 Callback 均依赖 :class:`~lovely_deep_learning.module.base.BaseModule` 的 step 返回值
+这些 Callback 依赖 :class:`~lovely_deep_learning.module.base.BaseModule` 的 step 返回值
 （``metric_preds`` / ``net_out``）及 collate 后的 ``net_in: tuple[dict]``。
 """
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 from typing import Any
 
@@ -422,33 +424,55 @@ def write_confusion_matrix_png(
     plt.close(fig)
 
 
-class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
-    """test / predict 阶段将分类可视化写入本地。
+class _ImageClassifierDiskCallback(pl.Callback):
+    """把图和表写到 ``save_dir``，省略时用 ``trainer.log_dir``。"""
+
+    def __init__(self, save_dir: str | None = None) -> None:
+        super().__init__()
+        self._configured_save_dir = Path(save_dir) if save_dir else None
+        self.save_dir: Path | None = None
+        self._dirs_ready = False
+
+    def _root(self, trainer) -> Path | None:
+        if self._dirs_ready:
+            return self.save_dir
+        root = self._configured_save_dir
+        if root is None:
+            root = getattr(trainer, "log_dir", None)
+            if not root:
+                logger = getattr(trainer, "logger", None)
+                root = getattr(logger, "log_dir", None) if logger is not None else None
+        self.save_dir = Path(root) if root else None
+        self._dirs_ready = True
+        if self.save_dir is not None:
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+        return self.save_dir
+
+
+class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
+    """测试写错分图、混淆矩阵、逐类指标，以及框级分类预测表。
 
     与 :class:`LogImageClassifierTrainValVisualizationCallback` 分工：后者仅 train/val → TensorBoard。
+    ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``。
 
     **触发时机**
 
     - :meth:`on_test_batch_end`：累计真值 / 预测 id；错分样本按 ``{真值}__{预测}`` 写图
     - :meth:`on_test_end`：写混淆矩阵、逐类指标和汇总表，并把混淆矩阵 ``add_image`` 到 TensorBoard
-    - :meth:`on_predict_batch_end`：无 GT，写预测图
-    - ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``（本次 test / predict 的日志目录）
 
     **数据契约**
 
     Module（:class:`~lovely_deep_learning.module.base.BaseModule`）：
 
     - ``test_step`` → ``{"metric_preds", "net_out"}``
-    - ``predict_step`` → ``{"metric_preds"}``
     - ``metric_preds["pred_ids"]`` / ``["pred_conf"]``：batch 级张量
 
     Batch（:class:`ImageClassifierDataset` collate）：``(net_in, net_out)``；
     ``net_in[i]["img_path"]`` / ``["img_tv_transformed"]`` 用于读图与绘制；
-    test 阶段 GT 来自 ``net_out["class_id"]`` / ``["class_name"]``。
+    GT 来自 ``net_out["class_id"]`` / ``["class_name"]``。
 
-    Dataloader dataset：``trainer.test_dataloaders.dataset`` /
-    ``trainer.predict_dataloaders.dataset``（:class:`ImageClassifierDataset`），
-    供类名映射与绘制工具。
+    Dataloader dataset：``trainer.test_dataloaders.dataset``
+    （:class:`ImageClassifierDataset`），供类名映射与绘制工具。
 
     **目录结构**（根目录为 ``save_dir``，缺省为 ``trainer.log_dir``）::
 
@@ -457,12 +481,15 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
         {root}/test_metric_summary.csv
         {root}/test/{gt}__{pred}/*.jpg
         {root}/test_results.csv
-        {root}/predict/*.jpg
-        {root}/prediction_results.csv
+        {root}/<原测试表文件名>.csv
+
+    框级测试表带 ``detection_id`` 时，另按原表复制一份，追加
+    ``pred_class_id``、``pred_class_name``、``pred_confidence``。
+    没跑到的框这三列留空。原表不改。整图分类没有 ``detection_id``，不写这份表。
 
     **参数**
 
-    ``test_only_save_mistake=True`` 时，test 阶段仅保存预测错误样本图。
+    ``test_only_save_mistake=True`` 时仅保存预测错误样本图。
     ``max_per_pair`` 限制每个 ``(真值, 预测)`` 目录的图片张数；省略时不限制。
     逐图 CSV 和指标表始终覆盖全部测试样本。
     错分图带按 ``(class_id, class_id_pred)`` 固定的边框色。
@@ -480,41 +507,25 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
             test_only_save_mistake: 测试时是否仅保存预测错误样本图。
             max_per_pair: 每个真值-预测目录最多保存的图片数。为 ``None`` 时不限制。
         """
-        super().__init__()
+        super().__init__(save_dir)
         if max_per_pair is not None and int(max_per_pair) < 0:
             raise ValueError(f"max_per_pair 不能为负，收到 {max_per_pair}")
         self.test_only_save_mistake = test_only_save_mistake
         self.max_per_pair = None if max_per_pair is None else int(max_per_pair)
-        self._configured_save_dir = Path(save_dir) if save_dir else None
-        self.save_dir: Path | None = None
         self.save_dir_test: Path | None = None
-        self.save_dir_pred: Path | None = None
-        self._dirs_ready = False
         self.csv_table_test: list[dict[str, Any]] = []
-        self.csv_table_pred: list[dict[str, Any]] = []
+        self._class_score_rows: list[tuple[str, str, str]] = []
         self._test_target_ids: list[int] = []
         self._test_pred_ids: list[int] = []
         self._saved_pairs: dict[tuple[str, str], int] = {}
 
     def _prepare_output_dirs(self, trainer) -> bool:
-        if self._dirs_ready:
-            return self.save_dir is not None
-        root = self._configured_save_dir
+        root = self._root(trainer)
         if root is None:
-            root = getattr(trainer, "log_dir", None)
-            if not root:
-                logger = getattr(trainer, "logger", None)
-                root = getattr(logger, "log_dir", None) if logger is not None else None
-        if not root:
-            self.save_dir = None
-            self._dirs_ready = True
             return False
-        self.save_dir = Path(root)
-        self.save_dir_test = self.save_dir / "test"
-        self.save_dir_pred = self.save_dir / "predict"
-        self.save_dir_test.mkdir(parents=True, exist_ok=True)
-        self.save_dir_pred.mkdir(parents=True, exist_ok=True)
-        self._dirs_ready = True
+        if self.save_dir_test is None:
+            self.save_dir_test = root / "test"
+            self.save_dir_test.mkdir(parents=True, exist_ok=True)
         return True
 
     def _log_confusion_matrix(self, trainer, pl_module, image_rgb: np.ndarray) -> None:
@@ -598,12 +609,21 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
                     "save_path": save_path,
                 }
             )
+            if dataloader_idx == 0 and _is_rank_zero(trainer):
+                self._class_score_rows.append(
+                    (
+                        str(cur_class_id_pred),
+                        str(cur_class_name_pred),
+                        _format_confidence(cur_confidence_pred),
+                    )
+                )
 
     def on_test_epoch_start(self, trainer, pl_module):
         self.csv_table_test = []
         self._test_target_ids = []
         self._test_pred_ids = []
         self._saved_pairs = {}
+        self._class_score_rows = []
         return super().on_test_epoch_start(trainer, pl_module)
 
     def on_test_end(self, trainer, pl_module):
@@ -646,6 +666,35 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
             csv_save_path = self.save_dir / "test_results.csv"
             df.to_csv(csv_save_path, index=False)
             print(f"预测结果已保存到: {csv_save_path}")
+        if _is_rank_zero(trainer) and self._prepare_output_dirs(trainer) and self._class_score_rows:
+            dataset = getattr(getattr(trainer, "test_dataloaders", None), "dataset", None)
+            _write_expanded_class_prediction_csvs(self.save_dir, dataset, self._class_score_rows)
+
+
+class SaveImageClassifierPredictVisualizationCallback(_ImageClassifierDiskCallback):
+    """预测写图片和 ``prediction_results.csv``。没有真值，只画预测标签。
+
+    ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``。不进 TensorBoard。
+
+    **目录结构**::
+
+        {root}/predict/*.jpg
+        {root}/prediction_results.csv
+    """
+
+    def __init__(self, save_dir: str | None = None) -> None:
+        super().__init__(save_dir)
+        self.save_dir_pred: Path | None = None
+        self.csv_table_pred: list[dict[str, Any]] = []
+
+    def _prepare_output_dirs(self, trainer) -> bool:
+        root = self._root(trainer)
+        if root is None:
+            return False
+        if self.save_dir_pred is None:
+            self.save_dir_pred = root / "predict"
+            self.save_dir_pred.mkdir(parents=True, exist_ok=True)
+        return True
 
     def on_predict_batch_end(
         self,
@@ -657,7 +706,7 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
         dataloader_idx=0,
     ):
         """预测阶段无 GT，仅绘制预测标签并写入 ``predict/``。"""
-        if outputs is None or not self._prepare_output_dirs(trainer):
+        if dataloader_idx != 0 or outputs is None or not self._prepare_output_dirs(trainer):
             return
         metric_preds = outputs.get("metric_preds")
         if metric_preds is None:
@@ -668,9 +717,7 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
         pred_ids = metric_preds["pred_ids"]
         pred_conf = metric_preds["pred_conf"]
 
-        B = len(net_in)
-
-        for i in range(B):
+        for i in range(len(net_in)):
             img_path = Path(net_in[i]["img_path"])
             img = net_in[i]["img_tv_transformed"]
             cur_class_id_pred = pred_ids[i].item()
@@ -700,8 +747,105 @@ class SaveImageClassifierTestPredictVisualizationCallback(pl.Callback):
         return super().on_predict_epoch_start(trainer, pl_module)
 
     def on_predict_end(self, trainer, pl_module):
-        if self.csv_table_pred:
-            df = pd.DataFrame(self.csv_table_pred)
-            csv_save_path = self.save_dir / "prediction_results.csv"
-            df.to_csv(csv_save_path, index=False)
-            print(f"预测结果已保存到: {csv_save_path}")
+        if not self.csv_table_pred or not self._prepare_output_dirs(trainer):
+            return
+        df = pd.DataFrame(self.csv_table_pred)
+        csv_save_path = self.save_dir / "prediction_results.csv"
+        df.to_csv(csv_save_path, index=False)
+        print(f"预测结果已保存到: {csv_save_path}")
+
+
+_CLASS_PRED_COLUMNS = ("pred_class_id", "pred_class_name", "pred_confidence")
+
+
+def _is_rank_zero(trainer) -> bool:
+    return bool(getattr(trainer, "is_global_zero", True))
+
+
+def _format_confidence(value: float) -> str:
+    """Format a finite confidence. Empty when the value is missing."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if not np.isfinite(number):
+        return ""
+    return format(number, ".6f").rstrip("0").rstrip(".")
+
+
+def _write_expanded_class_prediction_csvs(
+    root: Path,
+    dataset,
+    score_rows: list[tuple[str, str, str]],
+) -> None:
+    """Copy each source test CSV and append the exclusive class prediction.
+
+    Rows the model did not score keep empty prediction cells. Source files are
+    not modified. A dataset without ``detection_id`` is a whole-image classifier
+    and is left unchanged.
+    """
+    table = getattr(dataset, "sample_path_table", None)
+    csv_paths = [Path(path) for path in (getattr(dataset, "csv_paths", []) or [])]
+    if table is None or not csv_paths:
+        return
+    if "detection_id" not in getattr(table, "columns", []):
+        print("Warning: 测试表没有 detection_id，跳过分类预测表")
+        return
+    if len(table) != len(score_rows):
+        print(f"Warning: 预测行数 {len(score_rows)} 与筛后框数 {len(table)} 不一致，跳过分类预测表")
+        return
+    scored: dict[str, tuple[str, str, str]] = {}
+    duplicated: set[str] = set()
+    for detection_id, scores in zip(table["detection_id"].astype(str), score_rows):
+        if detection_id in duplicated:
+            continue
+        if detection_id in scored:
+            print(f"Warning: detection_id 重复，该框不写预测: {detection_id}")
+            duplicated.add(detection_id)
+            del scored[detection_id]
+            continue
+        scored[detection_id] = scores
+    used_names: set[str] = set()
+    for csv_path in csv_paths:
+        _write_one_expanded_class_csv(root, csv_path, scored, used_names)
+
+
+def _write_one_expanded_class_csv(
+    root: Path,
+    csv_path: Path,
+    scored: dict[str, tuple[str, str, str]],
+    used_names: set[str],
+) -> None:
+    """Write one expanded copy. Refuse to replace the source file."""
+    if not csv_path.is_file():
+        print(f"Warning: 测试表不存在，跳过分类预测表: {csv_path}")
+        return
+    out_name = csv_path.name
+    if out_name in used_names:
+        out_name = f"{csv_path.parent.name}_{csv_path.name}"
+    used_names.add(out_name)
+    out_path = root / out_name
+    if out_path.resolve() == csv_path.resolve():
+        print(f"Warning: 分类预测表与原表路径相同，拒绝覆盖: {csv_path}")
+        return
+    with csv_path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        fieldnames = list(reader.fieldnames or [])
+        source_rows = list(reader)
+    if "detection_id" not in fieldnames:
+        print(f"Warning: 测试表没有 detection_id，跳过分类预测表: {csv_path}")
+        return
+    collision = [name for name in _CLASS_PRED_COLUMNS if name in fieldnames]
+    if collision:
+        print(f"Warning: 测试表已有预测列，跳过: {', '.join(collision)}")
+        return
+    for row in source_rows:
+        detection_id = (row.get("detection_id") or "").strip()
+        scores = scored.get(detection_id)
+        for index, column in enumerate(_CLASS_PRED_COLUMNS):
+            row[column] = "" if scores is None else scores[index]
+    with out_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=[*fieldnames, *_CLASS_PRED_COLUMNS])
+        writer.writeheader()
+        writer.writerows(source_rows)
+    print(f"分类预测表已保存到: {out_path}")
