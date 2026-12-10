@@ -138,8 +138,8 @@ class ImageClassifierFromDetectBoxDataModule(ImageClassifierDataModule):
     ``class_groups`` 与整图分类相同，决定训练 id。值为 ``background`` 的项没有 CSV 行。
     ``background_ratio`` 只加在训练集上；验证、测试和预测为 0。
 
-    ``fit`` 时为训练集和验证集各打一张类别表（筛完并完成类融合之后），并写入
-    ``trainer.log_dir/data_distribution.txt``。
+    ``fit`` 时为训练集和验证集各打一张表：先是过滤漏斗和过滤前短边分布，再是筛完并完成类融合之后的类别。写入
+    ``trainer.log_dir/data_distribution.txt``。短边丢得太多时，看这张表再改 ``min_side_px``。
     """
 
     def __init__(
@@ -185,13 +185,19 @@ class ImageClassifierFromDetectBoxDataModule(ImageClassifierDataModule):
         )
         splits = []
         for split, title, csv_paths, dataset in named:
+            distribution = dataset.distribution
             record = {
                 "split": split,
                 "title": title,
                 "csv_paths": [str(path) for path in csv_paths],
-                "classes": training_class_rows(dataset.distribution["classes"]),
+                "classes": training_class_rows(distribution["classes"]),
+                "min_side_px": distribution["min_side_px"],
+                "n_raw": distribution["n_raw"],
+                "n_kept": distribution["n_kept"],
+                "dropped": distribution["dropped"],
+                "short_side_before_filter": distribution["short_side_before_filter"],
             }
-            warnings = dataset.distribution["mapping"]["warnings"]
+            warnings = distribution["mapping"]["warnings"]
             if warnings:
                 record["warnings"] = warnings
             splits.append(record)

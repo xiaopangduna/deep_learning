@@ -84,6 +84,15 @@ def test_distribution_funnel_is_exclusive_and_geometry_matches(tmp_path, capsys)
     assert geometry["aspect"]["p95"] == pytest.approx(1.225)
     assert geometry["area_px"]["p95"] == pytest.approx(1840)
     assert geometry["clip_ratio"] == pytest.approx(1 / 3)
+    assert report["min_side_px"] == 16
+    before = report["short_side_before_filter"]
+    assert before["n"] == 6
+    assert before["percentiles"]["p50"] == pytest.approx(20)
+    assert before["bins"]["lt_16"] == 2
+    assert before["bins"]["16_32"] == 2
+    assert before["bins"]["32_48"] == 1
+    assert before["bins"]["48_64"] == 1
+    assert before["bins"]["ge_224"] == 0
     assert report["mapping"]["consistent"] is True
     assert report["mapping"]["span"] == "0-1"
     root = csv_path.parent.resolve()
@@ -225,8 +234,11 @@ def test_fit_prints_train_and_val_class_tables(tmp_path, capsys):
     assert "训练集" in text
     assert "验证集" in text
     assert "测试集" not in text
-    assert "过滤前" not in text
-    assert "短边" not in text
+    assert "过滤前 8  无效宽高 2  短边<16 2  类别 1  留下 3 (37.5%)" in text
+    assert "过滤前 2  无效宽高 0  短边<16 0  类别 0  留下 2 (100.0%)" in text
+    assert "短边  n=6" in text
+    assert "p50=20" in text
+    assert "<16 2" in text and "16-32 2" in text
     assert "weight" not in text
     assert "person" in text and "car" in text
     assert "====" in text and "----" in text

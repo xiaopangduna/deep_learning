@@ -463,7 +463,7 @@ class ImageClassifierFromDetectBoxDataset(ImageClassifierDataset):
     预测表没有类别列时传入 :attr:`PREDICT_KEY_MAP`。
     ``box_scale`` 默认 1.2，裁剪前按中心外扩。缩放交给外部 ``transform``。
 
-    筛选结果写在 ``distribution``（计数、类别、几何），只含 CSV 里留下的正样本。
+    筛选结果写在 ``distribution``（计数、类别、留下框的几何，以及过滤前的短边分布）。类别计数只含 CSV 里留下的正样本。
     ``kept_image_paths`` 是保留框所属图像，供 DataModule 算 train/val/test 的路径交集。
     这里不打印，由 DataModule 在 ``fit`` 时汇总。
     """
@@ -727,7 +727,9 @@ class ImageClassifierFromDetectBoxDataset(ImageClassifierDataset):
             n_raw=len(table),
             masks=masks,
             kept=filtered,
+            raw=table,
             box_scale=self.box_scale,
+            min_side_px=self.min_side_px,
             class_map=class_map if self._has_label else {},
             member_counts=member_counts,
             has_label=self._has_label,

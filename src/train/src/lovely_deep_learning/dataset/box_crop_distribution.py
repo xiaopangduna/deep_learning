@@ -7,7 +7,7 @@
 2. 其余里短边 ``min(w*img_w, h*img_h)`` 小于 ``min_side_px``
 3. 其余里类别不在 ``class_groups`` 中。未传分组时这一项为 0
 
-几何量只在保留下来的框上计算。建议损失权重为 ``n / (k * n_c)``，``k`` 是有样本的类别数，均值为 1。
+几何量只在保留下来的框上计算。``short_side_before_filter`` 是宽高有效的框在短边阈值之前的分布，用来看 ``min_side_px`` 切掉了多少。建议损失权重为 ``n / (k * n_c)``，``k`` 是有样本的类别数，均值为 1。
 """
 
 from __future__ import annotations
@@ -25,6 +25,24 @@ SHORT_SIDE_BINS = (
     ("128_224", "128-224", 128.0, 224.0),
     ("ge_224", ">=224", 224.0, None),
 )
+
+# 开训报告用更细的分箱，方便在 64 和 128 之间选阈值。
+SHORT_SIDE_REPORT_BINS = (
+    ("lt_16", "<16", None, 16.0),
+    ("16_32", "16-32", 16.0, 32.0),
+    ("32_48", "32-48", 32.0, 48.0),
+    ("48_64", "48-64", 48.0, 64.0),
+    ("64_80", "64-80", 64.0, 80.0),
+    ("80_96", "80-96", 80.0, 96.0),
+    ("96_112", "96-112", 96.0, 112.0),
+    ("112_128", "112-128", 112.0, 128.0),
+    ("128_160", "128-160", 128.0, 160.0),
+    ("160_192", "160-192", 160.0, 192.0),
+    ("192_224", "192-224", 192.0, 224.0),
+    ("ge_224", ">=224", 224.0, None),
+)
+
+_SHORT_SIDE_PERCENTILES = (5, 10, 25, 50, 75, 90, 95)
 
 
 def _parse_original_class_id(value: object) -> int:
@@ -85,16 +103,45 @@ def _percentiles(values: np.ndarray) -> dict[str, Optional[float]]:
     return {"p5": float(p5), "p50": float(p50), "p95": float(p95)}
 
 
-def _short_side_bins(short_side_px: np.ndarray) -> dict[str, int]:
-    bins: dict[str, int] = {}
-    for key, _label, lower, upper in SHORT_SIDE_BINS:
+def _short_side_bins(
+    short_side_px: np.ndarray,
+    bins: Sequence[tuple[str, str, Optional[float], Optional[float]]] = SHORT_SIDE_BINS,
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for key, _label, lower, upper in bins:
         chosen = np.ones(short_side_px.shape, dtype=bool)
         if lower is not None:
             chosen &= short_side_px >= lower
         if upper is not None:
             chosen &= short_side_px < upper
-        bins[key] = int(chosen.sum())
-    return bins
+        counts[key] = int(chosen.sum())
+    return counts
+
+
+def short_side_px(table: pd.DataFrame) -> np.ndarray:
+    """宽高都为正的框的短边像素。``min(w*img_w, h*img_h)``，与过滤用的是同一个量。"""
+    width = table["w"].astype(float).to_numpy()
+    height = table["h"].astype(float).to_numpy()
+    valid = (width > 0) & (height > 0)
+    short = np.minimum(
+        width * table["img_w"].astype(float).to_numpy(),
+        height * table["img_h"].astype(float).to_numpy(),
+    )
+    return short[valid]
+
+
+def short_side_population(values: np.ndarray) -> dict[str, Any]:
+    """过滤前短边的分位数和分箱。空数组时分位数为 ``None``，分箱为 0。"""
+    finite = values[np.isfinite(values)] if values.size else values
+    percentiles = {f"p{q}": None for q in _SHORT_SIDE_PERCENTILES}
+    if finite.size:
+        for q, value in zip(_SHORT_SIDE_PERCENTILES, np.percentile(finite, list(_SHORT_SIDE_PERCENTILES))):
+            percentiles[f"p{q}"] = float(value)
+    return {
+        "n": int(finite.size),
+        "percentiles": percentiles,
+        "bins": _short_side_bins(finite, SHORT_SIDE_REPORT_BINS),
+    }
 
 
 def geometry_summary(table: pd.DataFrame, box_scale: float) -> Optional[dict[str, Any]]:
@@ -221,7 +268,9 @@ def assemble_distribution(
     n_raw: int,
     masks: dict[str, pd.Series],
     kept: pd.DataFrame,
+    raw: pd.DataFrame,
     box_scale: float,
+    min_side_px: float,
     class_map: dict[int, str],
     member_counts: Optional[dict[int, list[dict[str, Any]]]],
     has_label: bool,
@@ -256,6 +305,8 @@ def assemble_distribution(
         "suggested_weight_class_ids": weight_ids,
         "geometry": geometry_summary(kept, box_scale),
         "mapping": mapping,
+        "min_side_px": float(min_side_px),
+        "short_side_before_filter": short_side_population(short_side_px(raw)),
     }
 
 
@@ -294,12 +345,53 @@ def _ruled_block(lines: list[str]) -> str:
     return "\n".join([bar, title, rule, *rest, bar])
 
 
+def _fmt_num(value: Optional[float]) -> str:
+    if value is None:
+        return "-"
+    rounded = round(float(value), 1)
+    if rounded.is_integer():
+        return str(int(rounded))
+    return f"{rounded:.1f}"
+
+
+def _filter_lines(split: dict[str, Any]) -> list[str]:
+    """有过滤计数字段时，先写漏斗和过滤前短边，再写类别表。"""
+    if "dropped" not in split:
+        return []
+    dropped = split["dropped"]
+    n_raw = int(split["n_raw"])
+    n_kept = int(split["n_kept"])
+    ratio = 0.0 if n_raw == 0 else n_kept / n_raw
+    lines = [
+        (
+            f"过滤前 {n_raw}  无效宽高 {dropped['invalid_wh']}  "
+            f"短边<{_fmt_num(split['min_side_px'])} {dropped['short_side']}  "
+            f"类别 {dropped['class_excluded']}  留下 {n_kept} ({ratio:.1%})"
+        )
+    ]
+    population = split.get("short_side_before_filter")
+    if not population:
+        return lines
+    percentiles = population["percentiles"]
+    lines.append(
+        "短边  "
+        f"n={population['n']}  "
+        + "  ".join(f"{name}={_fmt_num(percentiles[name])}" for name in ("p5", "p10", "p25", "p50", "p75", "p90", "p95"))
+    )
+    parts = [f"{label} {population['bins'][key]}" for key, label, _lower, _upper in SHORT_SIDE_REPORT_BINS]
+    for start in range(0, len(parts), 6):
+        prefix = "短边分箱  " if start == 0 else "          "
+        lines.append(prefix + "  ".join(parts[start:start + 6]))
+    return lines
+
+
 def format_distribution_report(payload: dict[str, Any]) -> str:
-    """训练和验证各一张类别表。行是筛完并完成类融合之后的训练类。"""
+    """训练和验证各一张表。带过滤字段时先写漏斗和过滤前短边，再写筛完并完成类融合之后的类别。"""
     blocks: list[str] = []
     for split in payload["splits"]:
         paths = ", ".join(str(path) for path in split["csv_paths"])
         lines = [f"{split['title']}  {paths}"]
+        lines.extend(_filter_lines(split))
         lines.extend(_class_table(split["classes"]))
         lines.extend(split.get("warnings") or [])
         blocks.append(_ruled_block(lines))
