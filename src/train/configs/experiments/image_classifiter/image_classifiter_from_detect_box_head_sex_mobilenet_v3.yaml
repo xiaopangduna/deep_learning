@@ -3,7 +3,7 @@
 # 结构同 configs/models/mobilenet_v3_large.yaml，IMAGENET1K_V1 预训练，分类头最后一层 2 维。
 
 trainer:
-  max_epochs: 50 # 随机初始化500，微调50
+  max_epochs: 30 # 随机初始化500，微调50
   accelerator: auto
   accumulate_grad_batches: 8
   callbacks:
@@ -60,19 +60,16 @@ data:
   class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierFromDetectBoxDataModule
   init_args:
     box_scale: 1.0
-    min_side_px: 128
+    min_side_px: 90
     train_csv_paths:
-      - tmp/dataset/head-sex/train_celeb_a.csv
-      - tmp/dataset/head-sex/train_lfwa.csv
+      - tmp/dataset/head-sex/celeba_train.csv
     val_csv_paths:
-      - tmp/dataset/head-sex/val_celeb_a.csv
-      - tmp/dataset/head-sex/val_lfwa.csv
+      - tmp/dataset/head-sex/celeba_val_celeba_test.csv
     test_csv_paths:
-      - tmp/dataset/head-sex/test_celeb_a.csv
-      - tmp/dataset/head-sex/test_lfwa.csv
+      - tmp/dataset/head-sex/celeba_val_celeba_test.csv
+      - tmp/dataset/head-sex/lfwa.csv
     predict_csv_paths:
-      - tmp/dataset/head-sex/test_celeb_a.csv
-      - tmp/dataset/head-sex/test_lfwa.csv
+      - tmp/dataset/head-sex/celeba_val_celeba_test.csv
     key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     predict_key_map : {"img_path": "path_img", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     # background_ratio: 1.0 # 背景比例,这个得结合background，如果不设置，则实际没有背景，因为训练集和验证集没有背景，所以需要设置背景比例为1.0，这样在训练集和验证集就会生成背景，然后进行训练和验证。
@@ -140,14 +137,14 @@ model:
     lr_scheduler:
       class_path: torch.optim.lr_scheduler.CosineAnnealingLR
       init_args:
-        T_max: 50  # 一般等于max_epochs
+        T_max: 30  # 一般等于max_epochs
         eta_min: 1.0e-4 # 随机初始化1e-4,微调1e-4
     criterion:
       class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
       init_args:
         label_smoothing: 0.0
-        # 训练集 class0 95537、class1 72694，n/(2*n_c)
-        weight: [0.880, 1.157]
+        # 训练集短边≥90：class0 83810、class1 61726，n/(2*n_c)
+        weight: [0.868, 1.179]
     postprocess:
       class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor
       init_args:
