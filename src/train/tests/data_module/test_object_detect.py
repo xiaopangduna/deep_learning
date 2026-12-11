@@ -73,6 +73,27 @@ def test_ObjectDetectDataModule_setup():
     assert data_module.pred_dataset is not None, "predict_dataset 应该被初始化"
 
 
+def test_val_batch_size_is_independent_of_train_batch():
+    data_module = ObjectDetectDataModule(
+        train_csv_paths=PATH_TRAIN_CSV_PATHS,
+        val_csv_paths=PATH_TRAIN_CSV_PATHS,
+        test_csv_paths=PATH_TRAIN_CSV_PATHS,
+        predict_csv_paths=PATH_PREDICT_CSV_PATHS,
+        transform_train=TRANSFORM_TRAIN,
+        transform_val=TRANSFORM_TRAIN,
+        batch_size=1,
+        val_batch_size=2,
+        num_workers=NUM_WORKERS,
+        key_map=KEY_MAP,
+        predict_key_map=PREDICT_KEY_MAP,
+        map_class_id_to_class_name=map_class_id_to_class_name,
+    )
+    data_module.setup("fit")
+    assert data_module.train_dataloader().batch_size == 1
+    assert data_module.val_dataloader().batch_size == 2
+    assert data_module.val_dataset.batch_size == 2
+
+
 def test_ObjectDetectDataModule_train_dataloader():
     data_module = ObjectDetectDataModule(
         train_csv_paths=PATH_TRAIN_CSV_PATHS,

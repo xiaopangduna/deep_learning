@@ -7,6 +7,7 @@ import torch
 from .base import BaseModule, _class_path_cfg
 from .yolo_optim import (
     apply_yolo_warmup,
+    build_musgd_param_groups,
     split_yolo_param_groups,
     yolo_linear_lf,
 )
@@ -40,6 +41,7 @@ class ObjectDetectModule(BaseModule):
         warmup_bias_lr: float = 0.1,
         warmup_momentum: float = 0.8,
         lrf: float = 0.01,
+        head_lr_gain: float = 3.0,
         **kwargs: Any,
     ) -> None:
         super().__init__(log_train_metrics=log_train_metrics, **kwargs)
@@ -48,10 +50,11 @@ class ObjectDetectModule(BaseModule):
         self.warmup_bias_lr = float(warmup_bias_lr)
         self.warmup_momentum = float(warmup_momentum)
         self.lrf = float(lrf)
+        self.head_lr_gain = float(head_lr_gain)
         self._yolo_lf = yolo_linear_lf(500, self.lrf)
 
     def configure_optimizers(self):
-        """官方：pg0=bias 无 wd，pg1=conv 有 wd，pg2=BN 无 wd；线性 ``lrf`` 按 epoch。"""
+        """SGD 三组，或 ``MuSGD``（分类头学习率乘 ``head_lr_gain``）。线性 ``lrf`` 按 epoch。"""
         if not self.yolo_param_groups:
             return super().configure_optimizers()
         parsed = _class_path_cfg(self.optimizer_cfg)
@@ -62,15 +65,33 @@ class ObjectDetectModule(BaseModule):
         momentum = float(args.get("momentum", 0.937))
         nesterov = bool(args.get("nesterov", True))
         decay = float(args.get("weight_decay", 5.0e-4))
-        g0, g1, g2 = split_yolo_param_groups(self)
-        if not g2:
-            raise RuntimeError("YOLO 参数分组未找到 bias，无法作为 pg0")
-        optimizer = torch.optim.SGD(
-            g2, lr=lr, momentum=momentum, nesterov=nesterov, weight_decay=0.0
-        )
-        optimizer.add_param_group({"params": g0, "weight_decay": decay})
-        if g1:
-            optimizer.add_param_group({"params": g1, "weight_decay": 0.0})
+        class_name = str(parsed.get("class_path", "")).rsplit(".", 1)[-1]
+        if class_name == "MuSGD":
+            from lovely_deep_learning.optim.musgd import MuSGD
+
+            groups = build_musgd_param_groups(
+                self,
+                lr=lr,
+                momentum=momentum,
+                weight_decay=decay,
+                nesterov=nesterov,
+                head_lr_gain=self.head_lr_gain,
+            )
+            optimizer = MuSGD(
+                groups,
+                muon=float(args.get("muon", 0.2)),
+                sgd=float(args.get("sgd", 1.0)),
+            )
+        else:
+            g0, g1, g2 = split_yolo_param_groups(self)
+            if not g2:
+                raise RuntimeError("YOLO 参数分组未找到 bias，无法作为 pg0")
+            optimizer = torch.optim.SGD(
+                g2, lr=lr, momentum=momentum, nesterov=nesterov, weight_decay=0.0
+            )
+            optimizer.add_param_group({"params": g0, "weight_decay": decay})
+            if g1:
+                optimizer.add_param_group({"params": g1, "weight_decay": 0.0})
         epochs = 500
         trainer = getattr(self, "trainer", None)
         if trainer is not None:
@@ -142,28 +163,69 @@ class ObjectDetectModule(BaseModule):
             prog_bar=True,
         )
         acc = int(getattr(self.trainer, "accumulate_grad_batches", 1) or 1)
+        self._log_detection_losses("train")
         return {
             "loss": loss * max(acc, 1),
             "metric_preds": metric_preds,
             "net_out": net_out,
         }
 
+    def validation_step(self, batch, batch_idx):
+        outputs = super().validation_step(batch, batch_idx)
+        self._log_detection_losses("val")
+        return outputs
+
+    def test_step(self, batch, batch_idx):
+        outputs = super().test_step(batch, batch_idx)
+        self._log_detection_losses("test")
+        return outputs
+
+    def _log_detection_losses(self, stage: str) -> None:
+        """记录未乘 batch 的 box / cls / dfl，和 Ultralytics ``results.csv`` 的三项同一标度。"""
+        items = getattr(self.criterion, "last_items", None)
+        if items is None or int(getattr(items, "numel", lambda: 0)()) != 3:
+            return
+        for name, value in zip(("box", "cls", "dfl"), items.detach().flatten().tolist()):
+            self.log(
+                f"{stage}_{name}_loss",
+                float(value),
+                on_step=False,
+                on_epoch=True,
+                prog_bar=False,
+            )
+
     def on_train_epoch_end(self):
         if not self.log_train_metrics:
             return
         metrics = self.metrics.compute("train")
-        self.log("train_map", metrics["map"],
-                 prog_bar=True, on_step=False, on_epoch=True)
+        self._log_detection_scores("train", metrics)
         self.metrics.reset("train")
+
+    def _log_detection_scores(self, stage: str, metrics: dict[str, torch.Tensor]) -> None:
+        prefix = {"train": "train", "val": "val", "test": "test"}[stage]
+        self.log(f"{prefix}_map", metrics["map"], prog_bar=True, on_step=False, on_epoch=True)
+        for key, name in (
+            ("map_50", "map50"),
+            ("precision", "precision"),
+            ("recall", "recall"),
+            ("fitness", "fitness"),
+        ):
+            if key not in metrics:
+                continue
+            self.log(
+                f"{prefix}_{name}",
+                metrics[key],
+                prog_bar=key == "fitness" and stage == "val",
+                on_step=False,
+                on_epoch=True,
+            )
 
     def on_validation_epoch_end(self):
         metrics = self.metrics.compute("val")
-        self.log("val_map", metrics["map"],
-                 prog_bar=True, on_step=False, on_epoch=True)
+        self._log_detection_scores("val", metrics)
         self.metrics.reset("val")
 
     def on_test_epoch_end(self):
         metrics = self.metrics.compute("test")
-        self.log("test_map", metrics["map"],
-                 prog_bar=True, on_step=False, on_epoch=True)
+        self._log_detection_scores("test", metrics)
         self.metrics.reset("test")

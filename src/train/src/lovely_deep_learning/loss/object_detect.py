@@ -350,6 +350,7 @@ class DetectionLossYOLOv8:
 
         self.hyp = merge_yolov8_hyp_args(box_gain, cls_gain, dfl_gain)
         self._tal_topk = tal_topk
+        self.last_items: torch.Tensor | None = None
 
         self._bce = nn.BCEWithLogitsLoss(reduction="none")
         self._assigner: TaskAlignedAssigner | None = None
@@ -713,6 +714,8 @@ class DetectionLossYOLOv8:
         loss[0] = l_box * self.hyp.box
         loss[1] = l_cls * self.hyp.cls
         loss[2] = l_dfl * self.hyp.dfl
+        # 日志用未乘 batch 的三项，与 Ultralytics results.csv 的 box/cls/dfl 同一标度。
+        self.last_items = loss.detach()
         # 返回 (3,)（含 hyp.* 权重），再乘 batch_size 以对齐 Ultralytics 的标度约定
         return loss * batch_size
 

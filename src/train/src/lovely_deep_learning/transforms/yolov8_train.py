@@ -3,7 +3,7 @@
 构造时还没有 Dataset。``ObjectDetectDataset`` 创建后调用 ``bind``，Mosaic 再通过
 ``load_raw`` 取另外三张已缩放的图。不要调用 ``dataset[index]``，那会再次进入本变换。
 
-几何在 numpy 里做完，返回 uint8 RGB ``(3, s, s)``。``/255`` 由后续 ``model_float_images`` 在 GPU 上完成。
+几何在 numpy 里做完，返回 uint8 ``(C, s, s)``。``channels=1`` 时按灰度读取，HSV 不作用在单通道上。``/255`` 由后续 ``model_float_images`` 在 GPU 上完成。
 """
 
 from __future__ import annotations
@@ -36,7 +36,10 @@ class YOLOv8TrainAugment:
         hsv_s: float = 0.7,
         hsv_v: float = 0.4,
         fliplr: float = 0.5,
+        channels: int = 3,
     ) -> None:
+        if int(channels) not in (1, 3):
+            raise ValueError(f"channels 须为 1 或 3，当前 {channels}")
         self.mosaic_prob = float(mosaic_prob)
         self.mosaic_size = int(mosaic_size)
         self.degrees = float(degrees)
@@ -46,11 +49,13 @@ class YOLOv8TrainAugment:
         self.hsv_s = float(hsv_s)
         self.hsv_v = float(hsv_v)
         self.fliplr = float(fliplr)
+        self.channels = int(channels)
         self._dataset: Any = None
 
     def bind(self, dataset: Any) -> None:
         """记下 Dataset，并按 ``mosaic_size`` 准备缩放图缓冲与标签缓存。"""
         self._dataset = dataset
+        dataset.image_channels = self.channels
         dataset.prepare_train_cache(self.mosaic_size)
 
     def __call__(self, index: int, dataset: Any = None):
@@ -95,9 +100,14 @@ class YOLOv8TrainAugment:
             )
         hsv_bgr_(img, self.hsv_h, self.hsv_s, self.hsv_v)
         img, xyxy = maybe_fliplr(img, xyxy, self.fliplr)
-        rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        img_tv = tv_tensors.Image(torch.from_numpy(rgb).permute(2, 0, 1).contiguous())
-        out_h, out_w = int(rgb.shape[0]), int(rgb.shape[1])
+        if img.ndim == 2:
+            img = img[:, :, None]
+        if img.shape[-1] == 1:
+            chw_np = np.ascontiguousarray(img)
+        else:
+            chw_np = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        img_tv = tv_tensors.Image(torch.from_numpy(chw_np).permute(2, 0, 1).contiguous())
+        out_h, out_w = int(chw_np.shape[0]), int(chw_np.shape[1])
         bboxes_tv = tv_tensors.BoundingBoxes(
             torch.from_numpy(np.ascontiguousarray(xyxy, dtype=np.float32)),
             format="XYXY",

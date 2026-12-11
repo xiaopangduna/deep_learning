@@ -5,10 +5,14 @@ from torch import nn
 
 from lovely_deep_learning.module.yolo_optim import (
     apply_yolo_warmup,
+    build_musgd_param_groups,
     interp,
     split_yolo_param_groups,
     yolo_linear_lf,
 )
+from lovely_deep_learning.nn.conv import Conv
+from lovely_deep_learning.nn.head import Detect
+from lovely_deep_learning.optim.musgd import MuSGD
 
 
 def test_split_bias_conv_bn():
@@ -71,3 +75,53 @@ def test_warmup_bias_starts_high_weights_from_zero():
 def test_interp_endpoints():
     assert interp(0, 0, 10, 0.1, 0.01) == 0.1
     assert abs(interp(10, 0, 10, 0.1, 0.01) - 0.01) < 1e-12
+
+
+def test_warmup_uses_param_group_tag_when_present():
+    m = nn.Sequential(nn.Conv2d(3, 4, 1, bias=True), nn.BatchNorm2d(4))
+    g0, g1, g2 = split_yolo_param_groups(m)
+    opt = torch.optim.SGD(g0, lr=0.01, momentum=0.9, nesterov=True)
+    opt.add_param_group({"params": g2, "weight_decay": 0.0})
+    for group, tag in zip(opt.param_groups, ("weight", "bias")):
+        group["param_group"] = tag
+        group["initial_lr"] = 0.01
+    apply_yolo_warmup(
+        opt,
+        ni=0,
+        nw=100,
+        epoch=0,
+        lf=yolo_linear_lf(10, 0.01),
+        warmup_bias_lr=0.1,
+        warmup_momentum=0.8,
+        momentum=0.9,
+    )
+    assert abs(opt.param_groups[0]["lr"] - 0.0) < 1e-9
+    assert abs(opt.param_groups[1]["lr"] - 0.1) < 1e-9
+
+
+def test_musgd_gives_detect_cls_branch_triple_lr_and_steps():
+    model = nn.Sequential(Conv(3, 16, k=3, s=2), Detect(nc=2, ch=(16,), legacy=True))
+    groups = build_musgd_param_groups(
+        model, lr=0.01, momentum=0.9, weight_decay=5e-4, head_lr_gain=3.0
+    )
+    by_id = {}
+    for group in groups:
+        for param in group["params"]:
+            assert id(param) not in by_id
+            by_id[id(param)] = group
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    assert len(by_id) == len(trainable)
+    cls_ids = {id(p) for p in model[1].cv3.parameters() if p.requires_grad}
+    assert cls_ids
+    assert all(abs(by_id[i]["lr"] - 0.03) < 1e-12 for i in cls_ids)
+    stem_id = id(model[0].conv.weight)
+    assert abs(by_id[stem_id]["lr"] - 0.01) < 1e-12
+    assert by_id[stem_id]["use_muon"] is True
+
+    opt = MuSGD(groups, muon=0.2, sgd=1.0)
+    feat = model[0](torch.zeros(1, 3, 32, 32))
+    loss = model[1]([feat])[0].sum()
+    loss.backward()
+    before = model[0].conv.weight.detach().clone()
+    opt.step()
+    assert not torch.equal(before, model[0].conv.weight.detach())

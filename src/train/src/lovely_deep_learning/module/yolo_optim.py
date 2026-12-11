@@ -7,6 +7,8 @@ from typing import Callable
 import torch
 import torch.nn as nn
 
+from lovely_deep_learning.nn.head import Detect
+
 
 def split_yolo_param_groups(
     root: nn.Module,
@@ -28,6 +30,83 @@ def split_yolo_param_groups(
             else:
                 g0.append(param)
     return g0, g1, g2
+
+
+def _detect_cls_param_ids(root: nn.Module) -> set[int]:
+    """Detect 分类支路 ``cv3`` / ``one2one_cv3`` 的参数。Ultralytics 8.4 给这些参数 3 倍学习率。"""
+    boosted: set[int] = set()
+    for module in root.modules():
+        if not isinstance(module, Detect):
+            continue
+        for attr in ("cv3", "one2one_cv3"):
+            head = getattr(module, attr, None)
+            if head is None:
+                continue
+            for param in head.parameters():
+                boosted.add(id(param))
+    return boosted
+
+
+def build_musgd_param_groups(
+    root: nn.Module,
+    *,
+    lr: float,
+    momentum: float,
+    weight_decay: float,
+    nesterov: bool = True,
+    head_lr_gain: float = 3.0,
+) -> list[dict]:
+    """Ultralytics 8.4 ``optimizer=auto`` 走到 MuSGD 时的参数组。
+
+    4 维 / 2 维权重走 Muon，BN 与 bias 只走 SGD。分类头参数的学习率再乘 ``head_lr_gain``。
+    空组不放进优化器。
+    """
+    boosted = _detect_cls_param_ids(root)
+    bn_types = tuple(v for k, v in nn.__dict__.items() if "Norm" in k)
+    buckets: dict[str, list[tuple[str, nn.Parameter]]] = {
+        "weight": [],
+        "bn": [],
+        "bias": [],
+        "muon": [],
+    }
+    for module_name, module in root.named_modules():
+        for param_name, param in module.named_parameters(recurse=False):
+            if not param.requires_grad:
+                continue
+            fullname = f"{module_name}.{param_name}" if module_name else param_name
+            if param.ndim in {2, 4}:
+                kind = "muon"
+            elif "bias" in fullname:
+                kind = "bias"
+            elif isinstance(module, bn_types):
+                kind = "bn"
+            else:
+                kind = "weight"
+            buckets[kind].append((fullname, param))
+
+    groups: list[dict] = []
+    for kind in ("weight", "bn", "bias", "muon"):
+        high: list[nn.Parameter] = []
+        low: list[nn.Parameter] = []
+        for _name, param in buckets[kind]:
+            if id(param) in boosted:
+                high.append(param)
+            else:
+                low.append(param)
+        base = {
+            "momentum": float(momentum),
+            "nesterov": bool(nesterov),
+            "param_group": kind if kind != "muon" else "muon",
+            "weight_decay": 0.0 if kind in {"bn", "bias"} else float(weight_decay),
+            "use_muon": kind == "muon",
+        }
+        if high:
+            groups.append({"params": high, **base, "lr": float(lr) * float(head_lr_gain)})
+        if low:
+            groups.append({"params": low, **base, "lr": float(lr)})
+    if not groups:
+        raise RuntimeError("MuSGD 参数分组为空")
+    return groups
 
 
 def yolo_linear_lf(epochs: int, lrf: float) -> Callable[[int], float]:
@@ -60,13 +139,22 @@ def apply_yolo_warmup(
     warmup_momentum: float,
     momentum: float,
 ) -> None:
-    """``ni<=nw`` 时：pg0 bias 从 ``warmup_bias_lr`` 降到目标 lr，其余从 0 升到目标 lr。"""
+    """``ni<=nw`` 时插值学习率。
+
+    带 ``param_group`` 的组（MuSGD）里，只有 ``bias`` 从 ``warmup_bias_lr`` 出发。
+    没有标记时保持旧约定：第 0 组是 bias。
+    """
     if nw < 0 or ni > nw:
         return
     target_factor = lf(epoch)
     for j, group in enumerate(optimizer.param_groups):
         initial = float(group.get("initial_lr", group["lr"]))
-        start = float(warmup_bias_lr) if j == 0 else 0.0
+        tag = group.get("param_group")
+        if tag is None:
+            is_bias = j == 0
+        else:
+            is_bias = tag == "bias"
+        start = float(warmup_bias_lr) if is_bias else 0.0
         group["lr"] = interp(float(ni), 0.0, float(nw), start, initial * target_factor)
         if "momentum" in group:
             group["momentum"] = interp(

@@ -39,6 +39,21 @@ def hsv_bgr_(
     return img
 
 
+def cv_border_value(img: np.ndarray, fill: int) -> int | tuple[int, ...]:
+    """单通道用标量，多通道用等长元组。三通道仍是 ``(fill, fill, fill)``。"""
+    channels = 1 if img.ndim == 2 else int(img.shape[-1])
+    if channels == 1:
+        return int(fill)
+    return (int(fill),) * channels
+
+
+def keep_hwc(img: np.ndarray) -> np.ndarray:
+    """``warpAffine`` 会把 ``(H, W, 1)`` 收成 ``(H, W)``，贴回画布前补回通道维。"""
+    if img.ndim == 2:
+        return img[:, :, None]
+    return img
+
+
 def maybe_fliplr(
     img: np.ndarray,
     boxes: np.ndarray,
@@ -80,8 +95,16 @@ def letterbox_bgr(
             boxes[:, [0, 2]] *= resize_w / float(w)
             boxes[:, [1, 3]] *= resize_h / float(h)
     if left or top or right or bottom:
-        img = cv2.copyMakeBorder(
-            img, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(fill, fill, fill)
+        img = keep_hwc(
+            cv2.copyMakeBorder(
+                img,
+                top,
+                bottom,
+                left,
+                right,
+                cv2.BORDER_CONSTANT,
+                value=cv_border_value(img, fill),
+            )
         )
         if boxes.size:
             boxes[:, [0, 2]] += left
@@ -155,8 +178,13 @@ def random_affine(
     matrix = translation @ rotation @ center
     changed = (border[0] != 0) or (border[1] != 0) or (matrix != np.eye(3)).any()
     if changed:
-        out = cv2.warpAffine(
-            img, matrix[:2], dsize=(out_w, out_h), borderValue=(fill, fill, fill)
+        out = keep_hwc(
+            cv2.warpAffine(
+                img,
+                matrix[:2],
+                dsize=(out_w, out_h),
+                borderValue=cv_border_value(img, fill),
+            )
         )
     else:
         out = img.copy()

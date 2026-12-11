@@ -28,6 +28,7 @@ import torch
 from torchvision import tv_tensors
 
 from .mosaic import resize_long_side
+from .yolo_aug import cv_border_value, keep_hwc
 
 
 def rectangular_val_shapes(
@@ -94,8 +95,16 @@ def letterbox_scaleup_false(
     bottom = int(round(dh + 0.1))
     left = int(round(dw - 0.1))
     right = int(round(dw + 0.1))
-    img = cv2.copyMakeBorder(
-        img, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(int(fill),) * 3
+    img = keep_hwc(
+        cv2.copyMakeBorder(
+            img,
+            top,
+            bottom,
+            left,
+            right,
+            cv2.BORDER_CONSTANT,
+            value=cv_border_value(img, int(fill)),
+        )
     )
     if boxes.size:
         boxes[:, [0, 2]] += left
@@ -125,7 +134,8 @@ def _image_hw(path: str) -> tuple[int, int]:
 class YOLOv8ValAugment:
     """官方验证预处理。``reads_dataset`` 为真时 Dataset 以 ``transform(index, dataset)`` 调用。
 
-    返回 uint8 RGB ``(3, H, W)``。``/255`` 由 ``model_float_images`` 完成。
+    返回 uint8 ``(C, H, W)``。``channels=1`` 时用灰度读取，不做 BGR→RGB。
+    ``/255`` 由 ``model_float_images`` 完成。
     """
 
     reads_dataset = True
@@ -137,12 +147,16 @@ class YOLOv8ValAugment:
         stride: int = 32,
         pad: float = 0.5,
         fill: int = 114,
+        channels: int = 3,
     ) -> None:
+        if int(channels) not in (1, 3):
+            raise ValueError(f"channels 须为 1 或 3，当前 {channels}")
         self.imgsz = int(imgsz)
         self.rect = bool(rect)
         self.stride = int(stride)
         self.pad = float(pad)
         self.fill = int(fill)
+        self.channels = int(channels)
         self._dataset: Any = None
 
     def bind(self, dataset: Any) -> None:
@@ -151,6 +165,7 @@ class YOLOv8ValAugment:
         验证和测试可以共用同一个变换对象，目标形状写在各自的 Dataset 上。
         """
         self._dataset = dataset
+        dataset.image_channels = self.channels
         if not getattr(dataset, "_has_label", False):
             return
         dataset.prepare_label_cache()
@@ -185,9 +200,12 @@ class YOLOv8ValAugment:
             raise RuntimeError("YOLOv8ValAugment.bind 未写 yolo_val_dst_hw")
         index = int(index)
         path = dataset._img_paths[index]
-        img = cv2.imread(path, cv2.IMREAD_COLOR)
+        flag = cv2.IMREAD_GRAYSCALE if self.channels == 1 else cv2.IMREAD_COLOR
+        img = cv2.imread(path, flag)
         if img is None:
             raise FileNotFoundError(path)
+        if img.ndim == 2:
+            img = img[:, :, None]
         _cls, rel = dataset._labels[index]
         h0, w0 = int(img.shape[0]), int(img.shape[1])
         if rel.size == 0:
@@ -200,31 +218,41 @@ class YOLOv8ValAugment:
             )
         dst_h, dst_w = int(dst[index, 0]), int(dst[index, 1])
         img, xyxy = official_val_bgr(img, xyxy, (dst_h, dst_w), self.imgsz, self.fill)
-        return _pack_rgb(img, xyxy, dataset._labels[index][0])
+        return _pack_image(img, xyxy, dataset._labels[index][0])
 
     def _letterbox_tensor(self, img_tv: torch.Tensor) -> torch.Tensor:
         """无标签预测：长边 ceil 到 ``imgsz`` 后 pad 成正方形。"""
         chw = img_tv.detach().cpu()
         if chw.dtype != torch.uint8:
             raise TypeError("无标签验证变换期望 uint8 RGB (C, H, W)")
-        rgb = chw.permute(1, 2, 0).numpy()
-        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        hwc = chw.permute(1, 2, 0).numpy()
+        if self.channels == 1 and hwc.shape[-1] == 3:
+            hwc = cv2.cvtColor(hwc, cv2.COLOR_RGB2GRAY)[:, :, None]
+        elif self.channels == 3 and hwc.shape[-1] == 3:
+            hwc = cv2.cvtColor(hwc, cv2.COLOR_RGB2BGR)
+        elif hwc.ndim == 2:
+            hwc = hwc[:, :, None]
         boxes = np.zeros((0, 4), dtype=np.float32)
-        bgr, _boxes = official_val_bgr(
-            bgr, boxes, (self.imgsz, self.imgsz), self.imgsz, self.fill
+        hwc, _boxes = official_val_bgr(
+            hwc, boxes, (self.imgsz, self.imgsz), self.imgsz, self.fill
         )
-        out_rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        return tv_tensors.Image(torch.from_numpy(out_rgb).permute(2, 0, 1).contiguous())
+        packed, _cls, _boxes_tv = _pack_image(hwc, boxes, np.zeros((0,), dtype=np.int32))
+        return packed
 
 
-def _pack_rgb(
+def _pack_image(
     bgr: np.ndarray,
     xyxy: np.ndarray,
     cls: np.ndarray,
 ) -> tuple[tv_tensors.Image, torch.Tensor, tv_tensors.BoundingBoxes]:
-    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    img_tv = tv_tensors.Image(torch.from_numpy(rgb).permute(2, 0, 1).contiguous())
-    out_h, out_w = int(rgb.shape[0]), int(rgb.shape[1])
+    if bgr.ndim == 2:
+        bgr = bgr[:, :, None]
+    if bgr.shape[-1] == 1:
+        chw_np = np.ascontiguousarray(bgr)
+    else:
+        chw_np = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    img_tv = tv_tensors.Image(torch.from_numpy(chw_np).permute(2, 0, 1).contiguous())
+    out_h, out_w = int(chw_np.shape[0]), int(chw_np.shape[1])
     bboxes_tv = tv_tensors.BoundingBoxes(
         torch.from_numpy(np.ascontiguousarray(xyxy, dtype=np.float32)),
         format="XYXY",

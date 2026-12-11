@@ -272,6 +272,7 @@ class ObjectDetectDataset(BaseDataset):
         self.norm_mean = norm_mean
         self.norm_std = norm_std
         self.batch_size = int(batch_size)
+        self.image_channels = 3
         self._has_label = "object_label_path" in self.sample_path_table.columns
         self._img_paths: list[str] | None = None
         self._labels: list[tuple[np.ndarray, np.ndarray]] | None = None
@@ -336,9 +337,16 @@ class ObjectDetectDataset(BaseDataset):
         cached = self.ims[index]
         hw = self._im_hw[index]
         if cached is None or hw is None:
-            img = cv2.imread(self._img_paths[index])
+            flag = (
+                cv2.IMREAD_GRAYSCALE
+                if int(self.image_channels) == 1
+                else cv2.IMREAD_COLOR
+            )
+            img = cv2.imread(self._img_paths[index], flag)
             if img is None:
                 raise FileNotFoundError(self._img_paths[index])
+            if img.ndim == 2:
+                img = img[:, :, None]
             img, _boxes = resize_long_side(
                 img, np.zeros((0, 4), dtype=np.float32), self._cache_imgsz
             )

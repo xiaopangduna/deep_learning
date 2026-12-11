@@ -9,8 +9,9 @@ class BaseDataModule(pl.LightningDataModule):
     """封装训练 / 验证 / 测试 / 预测四段 CSV 与对应 ``DataLoader`` 的默认行为。
 
     各阶段使用的 ``torch.utils.data.Dataset`` 由子类在 ``setup(stage)`` 里赋值；本类仅负责
-    用统一的 ``batch_size``、``num_workers`` 以及 dataset 提供的 ``collate_fn`` 构建
-    ``DataLoader``（预测 DataLoader 例外，见 ``predict_dataloader``）。
+    用 ``batch_size``、``num_workers`` 以及 dataset 提供的 ``collate_fn`` 构建
+    ``DataLoader``。验证、测试可另设 ``val_batch_size`` / ``test_batch_size``；
+    不传时与训练 batch 相同。预测 DataLoader 仍用 ``batch_size``。
 
     Attributes
     ----------
@@ -38,6 +39,8 @@ class BaseDataModule(pl.LightningDataModule):
         transform_predict=None,
         batch_size=32,
         num_workers=4,
+        val_batch_size=None,
+        test_batch_size=None,
     ):
         """
         Parameters
@@ -49,9 +52,13 @@ class BaseDataModule(pl.LightningDataModule):
         transform_test, transform_predict
             可选；默认沿用 ``transform_val``。
         batch_size
-            所有阶段 DataLoader 的 batch 大小。
+            训练与预测 DataLoader 的 batch 大小。验证、测试在未单独指定时也用它。
         num_workers
             ``DataLoader`` 后台加载进程数。
+        val_batch_size
+            验证 batch。``None`` 时等于 ``batch_size``。检测 rect 分组必须用这个值建 Dataset。
+        test_batch_size
+            测试 batch。``None`` 时等于验证 batch。
         """
         super().__init__()
         self.train_csv_paths = train_csv_paths
@@ -63,6 +70,10 @@ class BaseDataModule(pl.LightningDataModule):
         self.transform_test = transform_test or transform_val
         self.transform_predict = transform_predict or transform_val
         self.batch_size = batch_size
+        self.val_batch_size = batch_size if val_batch_size is None else val_batch_size
+        self.test_batch_size = (
+            self.val_batch_size if test_batch_size is None else test_batch_size
+        )
         self.num_workers = num_workers
 
         self.train_dataset = None
@@ -70,9 +81,9 @@ class BaseDataModule(pl.LightningDataModule):
         self.test_dataset = None
         self.pred_dataset = None
 
-    def _dataloader_kwargs(self, *, shuffle: bool) -> dict:
+    def _dataloader_kwargs(self, *, shuffle: bool, batch_size: int | None = None) -> dict:
         kwargs = {
-            "batch_size": self.batch_size,
+            "batch_size": self.batch_size if batch_size is None else batch_size,
             "shuffle": shuffle,
             "num_workers": self.num_workers,
             "pin_memory": torch.cuda.is_available(),
@@ -99,7 +110,7 @@ class BaseDataModule(pl.LightningDataModule):
         return DataLoader(
             self.val_dataset,
             collate_fn=self.val_dataset.get_collate_fn_for_dataloader(),
-            **self._dataloader_kwargs(shuffle=False),
+            **self._dataloader_kwargs(shuffle=False, batch_size=self.val_batch_size),
         )
 
     def test_dataloader(self):
@@ -107,7 +118,7 @@ class BaseDataModule(pl.LightningDataModule):
         return DataLoader(
             self.test_dataset,
             collate_fn=self.test_dataset.get_collate_fn_for_dataloader(),
-            **self._dataloader_kwargs(shuffle=False),
+            **self._dataloader_kwargs(shuffle=False, batch_size=self.test_batch_size),
         )
 
     def predict_dataloader(self):

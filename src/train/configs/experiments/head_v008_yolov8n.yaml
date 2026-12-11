@@ -1,0 +1,288 @@
+# 复现 body_head_face runs/detect/20261106_head_v008_v8n。
+# 数据是 cfg/v008_baby_head_train_19w_val_0.7w.yaml：灰度 channels=1，
+# train images/train_v008，val images/test_v002。类名 head-age_0 / head-age_2。
+# 源实验 optimizer=auto，迭代数超过 10000 后是 MuSGD，分类头 cv3 学习率 3 倍，
+# momentum 0.9，warmup_bias_lr 运行时为 0。验证 batch 是训练 batch 的 2 倍。
+# best 按 fitness = 0.1*mAP50 + 0.9*mAP50-95。
+# 跑满 300 轮，第 215 轮 mAP50-95=0.79583 最高；一轮大约 205 秒。
+# close_mosaic=10 从第 290 轮关掉 mosaic，最高点在这之前，增强里 mosaic 保持 1.0。
+# 预训练 yolov8n.pt 是 3 通道、nc=80。这里输入是 1 通道，nc=2 时 cv3 中间通道是 64
+# 而不是 80，形状对不上的层不会载入。
+#
+# 用法（在 src/train 下）：
+#   python scripts/train.py fit --config configs/experiments/head_v008_yolov8n.yaml
+
+seed_everything: 0
+
+trainer:
+  max_epochs: 300
+  accelerator: auto
+  devices: 1
+  precision: 16-mixed
+  deterministic: true
+  accumulate_grad_batches: 1
+  callbacks:
+    - class_path: lovely_deep_learning.callback.ema.ModelEMACallback
+      init_args:
+        decay: 0.9999
+        tau: 2000
+    - class_path: lovely_deep_learning.callback.object_detect.LogObjectDetectTrainValVisualizationCallback
+      init_args:
+        max_images: 4
+        nrow: 2
+        match_iou_thres: 0.5
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_fitness
+        min_delta: 0.0
+        patience: 100
+        mode: max
+        verbose: true
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: val_fitness
+        filename: "{epoch:02d}-{val_fitness:.4f}"
+        save_top_k: 1
+        save_last: true
+        mode: max
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: epoch
+        log_momentum: false
+        log_weight_decay: false
+  logger:
+    - class_path: lightning.pytorch.loggers.TensorBoardLogger
+      init_args:
+        save_dir: &logs_dir logs
+        name: &logger_name head_v008_yolov8n
+        version: &logger_version null
+    - class_path: lightning.pytorch.loggers.CSVLogger
+      init_args:
+        save_dir: *logs_dir
+        name: *logger_name
+        version: *logger_version
+
+data:
+  class_path: lovely_deep_learning.data_module.object_detect.ObjectDetectDataModule
+  init_args:
+    train_csv_paths: [datasets/head/v008_baby_head/train.csv]
+    val_csv_paths: [datasets/head/v008_baby_head/val.csv]
+    test_csv_paths: [datasets/head/v008_baby_head/val.csv]
+    predict_csv_paths: [datasets/head/v008_baby_head/val.csv]
+    key_map:
+      img_path: path_img
+      object_label_path: path_label_detect_yolo
+    predict_key_map:
+      img_path: path_img
+    map_class_id_to_class_name: datasets/head/v008_baby_head/map_class_id_to_class_name.csv
+    norm_mean: null
+    norm_std: null
+    batch_size: 64
+    val_batch_size: 128
+    num_workers: 8
+    transform_train:
+      class_path: lovely_deep_learning.transforms.yolov8_train.YOLOv8TrainAugment
+      init_args:
+        mosaic_prob: 1.0
+        mosaic_size: 640
+        degrees: 0.0
+        translate: 0.1
+        scale: 0.5
+        hsv_h: 0.015
+        hsv_s: 0.7
+        hsv_v: 0.4
+        fliplr: 0.5
+        channels: 1
+    transform_val:
+      class_path: lovely_deep_learning.transforms.yolov8_val.YOLOv8ValAugment
+      init_args:
+        imgsz: 640
+        rect: true
+        stride: 32
+        pad: 0.5
+        fill: 114
+        channels: 1
+
+model:
+  class_path: lovely_deep_learning.module.object_detect.ObjectDetectModule
+  init_args:
+    log_train_metrics: false
+    yolo_param_groups: true
+    head_lr_gain: 3.0
+    warmup_epochs: 3.0
+    warmup_bias_lr: 0.0
+    warmup_momentum: 0.8
+    lrf: 0.01
+    optimizer:
+      class_path: lovely_deep_learning.optim.musgd.MuSGD
+      init_args:
+        lr: 0.01
+        momentum: 0.9
+        nesterov: true
+        weight_decay: 5.0e-4
+        muon: 0.2
+        sgd: 1.0
+    lr_scheduler:
+      # yolo_param_groups 为 true 时 configure_optimizers 改用 LambdaLR，此项只占位
+      class_path: torch.optim.lr_scheduler.LinearLR
+      init_args:
+        start_factor: 1.0
+        end_factor: 0.01
+        total_iters: 300
+    criterion:
+      class_path: lovely_deep_learning.loss.object_detect.DetectionLossYOLOv8
+      init_args:
+        nc: 2
+        reg_max: 16
+        stride: [8, 16, 32]
+        box_gain: 7.5
+        cls_gain: 0.5
+        dfl_gain: 1.5
+        tal_topk: 10
+    postprocess:
+      class_path: lovely_deep_learning.postprocess.yolov8.YOLOv8PostProcessor
+      init_args:
+        nc: 2
+        reg_max: 16
+        stride: [8, 16, 32]
+        max_det: 300
+        nms: true
+        nms_iou: 0.7
+        inference_conf_thres: 0.001
+        map_pred_box_format: xyxy
+    metrics:
+      class_path: lovely_deep_learning.metric.object_detect.ObjectDetectMetric
+      init_args:
+        box_format: xyxy
+        iou_type: bbox
+        nc: 2
+    model:
+      model_name: yolov8_n
+      pretrained: true
+      exporter:
+        class_path: lovely_deep_learning.export.base.BaseExporter
+        init_args:
+          export_head:
+            class_path: lovely_deep_learning.postprocess.yolov8.YOLOv8Decode
+            init_args:
+              nc: 2
+              reg_max: 16
+              stride: [8, 16, 32]
+          onnx_cfg:
+            input_shape: [1, 1, 640, 640]
+            path_save_onnx: null
+            simplify: true
+            cfg_for_torch_onnx_export:
+              export_params: true
+              opset_version: 12
+              input_names: ["images"]
+              output_names: ["output0"]
+          trt_cfg: {}
+      weight:
+        map_location: cpu
+        strict: false
+        stages:
+          - format: official
+            path: pretrained_models/yolov8n.pt
+            opts:
+              url: https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt
+              src_key_prefix: layers.
+              src_key_slice_start: 12
+      # YOLOv8n：depth 0.33，width 0.25。通道 16/32/64/128/256。
+      # Detect 输入通道 [64, 128, 256]。第一层输入通道是 1。
+      structure:
+        inputs: [{name: input, shape: [1, 640, 640]}]
+        outputs: [{name: detect, from: ["22"]}]
+        layers:
+          - name: "0"
+            from: ["input"]
+            module: lovely_deep_learning.nn.conv.Conv
+            args: {c1: 1, c2: 16, k: 3, s: 2}
+          - name: "1"
+            from: ["0"]
+            module: lovely_deep_learning.nn.conv.Conv
+            args: {c1: 16, c2: 32, k: 3, s: 2}
+          - name: "2"
+            from: ["1"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 32, c2: 32, n: 1, shortcut: true}
+          - name: "3"
+            from: ["2"]
+            module: lovely_deep_learning.nn.conv.Conv
+            args: {c1: 32, c2: 64, k: 3, s: 2}
+          - name: "4"
+            from: ["3"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 64, c2: 64, n: 2, shortcut: true}
+          - name: "5"
+            from: ["4"]
+            module: lovely_deep_learning.nn.conv.Conv
+            args: {c1: 64, c2: 128, k: 3, s: 2}
+          - name: "6"
+            from: ["5"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 128, c2: 128, n: 2, shortcut: true}
+          - name: "7"
+            from: ["6"]
+            module: lovely_deep_learning.nn.conv.Conv
+            args: {c1: 128, c2: 256, k: 3, s: 2}
+          - name: "8"
+            from: ["7"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 256, c2: 256, n: 1, shortcut: true}
+          - name: "9"
+            from: ["8"]
+            module: lovely_deep_learning.nn.block.SPPF
+            args: {c1: 256, c2: 256, k: 5}
+          - name: "10"
+            from: ["9"]
+            module: torch.nn.modules.upsampling.Upsample
+            args: {size: null, scale_factor: 2, mode: nearest}
+          - name: "11"
+            from: ["10", "6"]
+            module: ultralytics.nn.modules.conv.Concat
+            args: {dimension: 1}
+          - name: "12"
+            from: ["11"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 384, c2: 128, n: 1}
+          - name: "13"
+            from: ["12"]
+            module: torch.nn.modules.upsampling.Upsample
+            args: {size: null, scale_factor: 2, mode: nearest}
+          - name: "14"
+            from: ["13", "4"]
+            module: ultralytics.nn.modules.conv.Concat
+            args: {dimension: 1}
+          - name: "15"
+            from: ["14"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 192, c2: 64, n: 1}
+          - name: "16"
+            from: ["15"]
+            module: lovely_deep_learning.nn.conv.Conv
+            args: {c1: 64, c2: 64, k: 3, s: 2}
+          - name: "17"
+            from: ["16", "12"]
+            module: ultralytics.nn.modules.conv.Concat
+            args: {dimension: 1}
+          - name: "18"
+            from: ["17"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 192, c2: 128, n: 1}
+          - name: "19"
+            from: ["18"]
+            module: lovely_deep_learning.nn.conv.Conv
+            args: {c1: 128, c2: 128, k: 3, s: 2}
+          - name: "20"
+            from: ["19", "9"]
+            module: ultralytics.nn.modules.conv.Concat
+            args: {dimension: 1}
+          - name: "21"
+            from: ["20"]
+            module: lovely_deep_learning.nn.block.C2f
+            args: {c1: 384, c2: 256, n: 1}
+          - name: "22"
+            from: ["15", "18", "21"]
+            module: lovely_deep_learning.nn.head.Detect
+            args: {nc: 2, ch: [64, 128, 256], legacy: true, stride: [8, 16, 32], shape: [1, 66, 80, 80]}

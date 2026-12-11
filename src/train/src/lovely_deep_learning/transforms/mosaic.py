@@ -79,6 +79,8 @@ def mosaic4(
             s,
         )
         cls_i = np.asarray(classes[i]).reshape(-1)
+        if img.ndim == 2:
+            img = img[:, :, None]
         h, w = img.shape[0], img.shape[1]
         if img4 is None:
             ch = img.shape[2] if img.ndim == 3 else 1

@@ -10,6 +10,13 @@ from ultralytics.utils.metrics import DetMetrics, box_iou
 _IOU_THRS = torch.linspace(0.5, 0.95, 10)
 
 
+def _finite_tensor(value: Any) -> torch.Tensor:
+    number = float(value)
+    if number != number or number in {float("inf"), float("-inf")}:
+        number = 0.0
+    return torch.tensor(number)
+
+
 def _xywh_tl_to_xyxy(boxes: torch.Tensor) -> torch.Tensor:
     x1, y1, w, h = boxes.unbind(-1)
     return torch.stack((x1, y1, x1 + w, y1 + h), dim=-1)
@@ -175,12 +182,22 @@ class ObjectDetectMetric(nn.Module):
         metric = self._metrics[self._stage_to_key[stage]]
         if not metric.stats["tp"]:
             z = torch.tensor(0.0)
-            return {"map": z, "map_50": z.clone(), "map_75": z.clone()}
+            return {
+                "map": z,
+                "map_50": z.clone(),
+                "map_75": z.clone(),
+                "precision": z.clone(),
+                "recall": z.clone(),
+                "fitness": z.clone(),
+            }
         metric.process(plot=False)
         return {
-            "map": torch.tensor(float(metric.box.map)),
-            "map_50": torch.tensor(float(metric.box.map50)),
-            "map_75": torch.tensor(float(metric.box.map75)),
+            "map": _finite_tensor(metric.box.map),
+            "map_50": _finite_tensor(metric.box.map50),
+            "map_75": _finite_tensor(metric.box.map75),
+            "precision": _finite_tensor(metric.box.mp),
+            "recall": _finite_tensor(metric.box.mr),
+            "fitness": _finite_tensor(metric.fitness),
         }
 
     def reset(self, stage: str) -> None:
