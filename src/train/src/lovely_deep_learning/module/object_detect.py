@@ -8,6 +8,7 @@ from .base import BaseModule, _class_path_cfg
 from .yolo_optim import (
     apply_yolo_warmup,
     build_musgd_param_groups,
+    full_epoch_batches,
     split_yolo_param_groups,
     yolo_linear_lf,
 )
@@ -123,10 +124,9 @@ class ObjectDetectModule(BaseModule):
         trainer = self.trainer
         if getattr(trainer, "sanity_checking", False):
             return
-        nb = getattr(trainer, "num_training_batches", None)
-        if nb is None or nb == float("inf"):
+        nb_i = full_epoch_batches(trainer)
+        if nb_i is None:
             return
-        nb_i = int(nb)
         nw = (
             max(round(self.warmup_epochs * nb_i), 100)
             if self.warmup_epochs > 0

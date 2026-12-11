@@ -128,6 +128,35 @@ def interp(x: float, x0: float, x1: float, y0: float, y1: float) -> float:
     return float(y0) + t * (float(y1) - float(y0))
 
 
+def full_epoch_batches(trainer: object) -> int | None:
+    """一整轮的 batch 数。不用 Lightning 的 ``num_training_batches``。
+
+    ``limit_train_batches`` 会把后者截短。热身长度若跟着变，短跑里学习率会在几十步内升满。
+    """
+    loader = getattr(trainer, "train_dataloader", None)
+    if isinstance(loader, dict):
+        loader = next(iter(loader.values()), None)
+    if isinstance(loader, (list, tuple)):
+        loader = loader[0] if loader else None
+    if loader is not None:
+        try:
+            length = len(loader)
+        except TypeError:
+            length = None
+        if isinstance(length, bool):
+            length = None
+        if isinstance(length, int) and length > 0:
+            return length
+        if isinstance(length, float) and length != float("inf") and length > 0:
+            return int(length)
+    nb = getattr(trainer, "num_training_batches", None)
+    if isinstance(nb, bool) or nb is None or nb == float("inf"):
+        return None
+    if isinstance(nb, (int, float)) and nb > 0:
+        return int(nb)
+    return None
+
+
 def apply_yolo_warmup(
     optimizer: torch.optim.Optimizer,
     *,

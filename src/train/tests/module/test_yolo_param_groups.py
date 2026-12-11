@@ -1,11 +1,14 @@
 """YOLO 三组参数与 bias warmup。"""
 
+from types import SimpleNamespace
+
 import torch
 from torch import nn
 
 from lovely_deep_learning.module.yolo_optim import (
     apply_yolo_warmup,
     build_musgd_param_groups,
+    full_epoch_batches,
     interp,
     split_yolo_param_groups,
     yolo_linear_lf,
@@ -34,6 +37,19 @@ def test_linear_lf_start_and_end():
     assert abs(lf(0) - 1.0) < 1e-9
     assert abs(lf(500) - 0.01) < 1e-9
     assert 0.01 < lf(250) < 1.0
+
+
+def test_warmup_uses_full_loader_not_limited_batches():
+    """``limit_train_batches`` 只缩短本轮循环，热身仍按完整 DataLoader 长度。"""
+
+    class _Loader:
+        def __len__(self) -> int:
+            return 2950
+
+    trainer = SimpleNamespace(train_dataloader=_Loader(), num_training_batches=30)
+    assert full_epoch_batches(trainer) == 2950
+    trainer.train_dataloader = [_Loader()]
+    assert full_epoch_batches(trainer) == 2950
 
 
 def test_warmup_bias_starts_high_weights_from_zero():
