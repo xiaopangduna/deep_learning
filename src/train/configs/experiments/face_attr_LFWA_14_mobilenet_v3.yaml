@@ -1,7 +1,6 @@
-# LFWA 与 CelebA 的年龄 0、1、2、3 四列，互斥的 0/1 标签，按多标签二元交叉熵训练。
-# 每个阶段各拼两张表：datasets/LFWA 的 public_data_{train,val,test}_lfwa_head_age0-3.csv，
-# 以及 datasets/CelebA 的 public_data_{train,val,test}_celeb_a_head_age0-3.csv。预测沿用测试表。
-# MobileNetV3-Large，结构同 configs/models/mobilenet_v3_large.yaml，三通道，分类头最后一层 4 维。
+# LFWA 头属性 14 列 0/1 标签：年龄 0–3、睁眼、眼镜、帽子、人种、性别，按多标签二元交叉熵训练。
+# 表在 tmp/dataset/head-atr/，训练用 lfwa_train，验证用 lfwa_val_lfwa_test，测试另加 lfwa_test。预测沿用验证表。
+# MobileNetV3-Large，结构同 configs/models/mobilenet_v3_large.yaml，三通道，分类头最后一层 14 维。
 # 换属性时改 attribute_columns，并把 num_attributes 和 classifier 最后一层的 out_features 改成同样的长度。
 #   python scripts/train.py fit --config configs/experiments/face_attr_LFWA_4_age0-3_mobilenet_v3.yaml
 
@@ -50,27 +49,38 @@ trainer:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
-        name: face_attr_LFWA_4_age0-3_mobilenet_v3
+        name: face_attr_LFWA_14_mobilenet_v3
         version: null
 
 data:
   class_path: lovely_deep_learning.data_module.attribute_classifier.AttributeFromDetectBoxDataModule
   init_args:
-    box_scale: 1.2
-    min_side_px: 16
+    box_scale: 1.0
+    min_side_px: 32
     train_csv_paths:
-      - datasets/CelebA/public_data_train_tmp_head_age0-3.csv
+      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     val_csv_paths:
-      - datasets/CelebA/public_data_test_tmp_head_age0-3.csv
+      - tmp/dataset/head-atr/public_data_lfwa_val_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     test_csv_paths:
-      - datasets/CelebA/public_data_test_tmp_head_age0-3.csv
+      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_val_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     predict_csv_paths:
-      - datasets/CelebA/public_data_test_tmp_head_age0-3.csv
+      - tmp/dataset/head-atr/public_data_lfwa_val_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     attribute_columns:
       - attr_age_0
       - attr_age_1
       - attr_age_2
       - attr_age_3
+      - attr_eye_open_0
+      - attr_eye_open_2
+      - attr_has_glasses_0
+      - attr_has_glasses_2
+      - attr_has_hat_0
+      - attr_has_hat_2
+      - attr_race_0
+      - attr_race_2
+      - attr_sex_0
+      - attr_sex_2
     norm_mean: [0.485, 0.456, 0.406]
     norm_std: [0.229, 0.224, 0.225]
     batch_size: 64
@@ -138,7 +148,7 @@ model:
     metrics:
       class_path: lovely_deep_learning.metric.attribute_classifier.AttributeClassifierMetric
       init_args:
-        num_attributes: 4
+        num_attributes: 14
     model:
       model_name: mobilenet_v3_large
       pretrained: true
@@ -242,4 +252,4 @@ model:
               - {name: "0", module: torch.nn.Linear, args: {in_features: 960, out_features: 1280}}
               - {name: "1", module: torch.nn.Hardswish, args: {inplace: true}}
               - {name: "2", module: torch.nn.Dropout, args: {p: 0.2, inplace: true}}
-              - {name: "3", module: torch.nn.Linear, args: {in_features: 1280, out_features: 4}}
+              - {name: "3", module: torch.nn.Linear, args: {in_features: 1280, out_features: 14}}
