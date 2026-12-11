@@ -37,6 +37,7 @@ class ObjectDetectModule(BaseModule):
         self,
         log_train_metrics: bool = False,
         yolo_param_groups: bool = False,
+        channels_last: bool = False,
         warmup_epochs: float = 3.0,
         warmup_bias_lr: float = 0.1,
         warmup_momentum: float = 0.8,
@@ -45,6 +46,7 @@ class ObjectDetectModule(BaseModule):
         **kwargs: Any,
     ) -> None:
         super().__init__(log_train_metrics=log_train_metrics, **kwargs)
+        self.channels_last = bool(channels_last)
         self.yolo_param_groups = bool(yolo_param_groups)
         self.warmup_epochs = float(warmup_epochs)
         self.warmup_bias_lr = float(warmup_bias_lr)
@@ -53,8 +55,20 @@ class ObjectDetectModule(BaseModule):
         self.head_lr_gain = float(head_lr_gain)
         self._yolo_lf = yolo_linear_lf(500, self.lrf)
 
+    def forward(self, x: torch.Tensor) -> Any:
+        """CUDA 且打开 ``channels_last`` 时，输入与权重同为 NHWC，卷积才走这条路径。"""
+        if (
+            self.channels_last
+            and x.ndim == 4
+            and x.device.type == "cuda"
+        ):
+            x = x.contiguous(memory_format=torch.channels_last)
+        return self.model([x])
+
     def configure_optimizers(self):
         """SGD 三组，或 ``MuSGD``（分类头学习率乘 ``head_lr_gain``）。线性 ``lrf`` 按 epoch。"""
+        if self.channels_last and self.device.type == "cuda":
+            self.to(memory_format=torch.channels_last)
         if not self.yolo_param_groups:
             return super().configure_optimizers()
         parsed = _class_path_cfg(self.optimizer_cfg)

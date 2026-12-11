@@ -66,9 +66,12 @@ class YOLOv8PostProcessor(nn.Module):
 
     @staticmethod
     def merge_yolov8_head_feats(feats: List[torch.Tensor], no: int) -> torch.Tensor:
-        """多层 ``(B, no, H_i, W_i)`` → ``(B, no, A)``，``A = Σ_i H_i W_i``。"""
+        """多层 ``(B, no, H_i, W_i)`` → ``(B, no, A)``，``A = Σ_i H_i W_i``。
+
+        ``reshape`` 而不是 ``view``：channels_last 的特征图按 NCHW 不连续，``view`` 会失败。
+        """
         batch_size = feats[0].shape[0]
-        return torch.cat([xi.view(batch_size, no, -1) for xi in feats], dim=2)
+        return torch.cat([xi.reshape(batch_size, no, -1) for xi in feats], dim=2)
 
     @staticmethod
     def split_merged_head_reg_cls(

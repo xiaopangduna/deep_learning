@@ -16,6 +16,16 @@ def _fake_head_feats(batch: int = 2, nc: int = 80, reg_max: int = 16):
     ]
 
 
+def test_merge_channels_last_matches_contiguous():
+    feats = [
+        torch.randn(2, 8, 4, 4).to(memory_format=torch.channels_last),
+        torch.randn(2, 8, 2, 2).to(memory_format=torch.channels_last),
+    ]
+    out = YOLOv8PostProcessor.merge_yolov8_head_feats(feats, 8)
+    ref = torch.cat([xi.contiguous().view(2, 8, -1) for xi in feats], 2)
+    assert torch.equal(out, ref)
+
+
 def test_yolov8_decode_matches_static_feats_to_raw():
     nc, reg_max = 80, 16
     stride = [8, 16, 32]
