@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 @File    :   structure_net.py
-@Time    :   2026/12/14 17:22:00
+@Time    :   2026/12/14
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   2.0
@@ -30,7 +30,7 @@ class StructureNet(nn.Module):
     pretrained 为 True 时，层建好后调用 weight_loader.load。
 
     Attributes:
-        structure_config: 构造时传入的结构。
+        structure: 构造时传入的结构。
         inputs: structure 中的 inputs。
         outputs: structure 中的 outputs。
         layers_config: structure 中的 layers，前向时按这份配置取 from。
@@ -72,17 +72,17 @@ class StructureNet(nn.Module):
         """
         super().__init__()
 
-        self._check_config_is_valid(structure)
-        self.structure_config = structure
+        self._validate_structure(structure)
+        self.structure = structure
         self.pretrained = pretrained
         self.model_name = model_name
         self.exporter = exporter
         self.pruner = pruner
         self.weight_loader = weight_loader
 
-        self.inputs = self.structure_config["inputs"]
-        self.outputs = self.structure_config["outputs"]
-        self.layers_config = self.structure_config["layers"]
+        self.inputs = self.structure["inputs"]
+        self.outputs = self.structure["outputs"]
+        self.layers_config = self.structure["layers"]
         self.layers = nn.ModuleDict()
         self._init_layers()
         if pretrained:
@@ -120,38 +120,35 @@ class StructureNet(nn.Module):
         return tuple(outputs[str(n["from"][0])] for n in self.outputs)
 
     @staticmethod
-    def _validate_named_nodes(label: str, nodes: Any) -> None:
-        if not isinstance(nodes, list) or not all(isinstance(n, dict) for n in nodes):
-            raise TypeError(f"'{label}' must be a list of dicts with at least 'name' key")
-        for n in nodes:
-            if "name" not in n:
-                raise ValueError(f"Each {label} node must have a 'name' key")
+    def _validate_structure(structure: dict[str, Any]) -> None:
+        """建层前检查 structure 的必填字段。不合法直接抛异常。"""
+        # inputs、outputs、layers 必须存在。
+        for key in ("inputs", "outputs", "layers"):
+            if key not in structure:
+                raise ValueError(f"structure must contain {key!r}")
 
-    @staticmethod
-    def _check_config_is_valid(config: dict[str, Any]) -> None:
-        if "inputs" not in config:
-            raise ValueError("Config must contain 'inputs'")
-        StructureNet._validate_named_nodes("inputs", config["inputs"])
+        # inputs、outputs 的每一项都要有 name。
+        for label in ("inputs", "outputs"):
+            nodes = structure[label]
+            if not isinstance(nodes, list) or not all(isinstance(node, dict) for node in nodes):
+                raise TypeError(f"{label} must be a list of dicts with at least 'name' key")
+            for node in nodes:
+                if "name" not in node:
+                    raise ValueError(f"Each {label} node must have a 'name' key")
 
-        if "outputs" not in config:
-            raise ValueError("Config must contain 'outputs'")
-        StructureNet._validate_named_nodes("outputs", config["outputs"])
-        for n in config["outputs"]:
-            from_layers = n.get("from")
+        # 每个 output 只从一个节点取结果。
+        for node in structure["outputs"]:
+            from_layers = node.get("from")
             if not from_layers or len(from_layers) != 1:
                 raise ValueError("Each output node must have exactly one 'from' entry")
 
-        if (
-            "layers" not in config
-            or not isinstance(config["layers"], list)
-            or len(config["layers"]) == 0
-        ):
-            raise ValueError("'layers' must be a non-empty list")
-        for layer_cfg in config["layers"]:
-            if "name" not in layer_cfg or "module" not in layer_cfg or "from" not in layer_cfg:
-                raise ValueError(
-                    "Each layer must have 'name', 'module', and 'from' keys"
-                )
+        # layers 不能为空，每层要有 name、module、from。
+        layers = structure["layers"]
+        if not isinstance(layers, list) or len(layers) == 0:
+            raise ValueError("structure.layers must be a non-empty list")
+        for layer in layers:
+            if "name" not in layer or "module" not in layer or "from" not in layer:
+                raise ValueError("Each layer must have 'name', 'module', and 'from' keys")
 
     def _init_layers(self) -> None:
         def build_module(cfg: dict[str, Any]) -> nn.Module:

@@ -105,7 +105,7 @@ class BaseExporter:
         payload = {
             "state_dict": model.state_dict(),
             "model_name": getattr(model, "model_name", "undefined"),
-            "structure": getattr(model, "structure_config", None),
+            "structure": getattr(model, "structure", None),
         }
         torch.save(payload, output)
         return str(output)
