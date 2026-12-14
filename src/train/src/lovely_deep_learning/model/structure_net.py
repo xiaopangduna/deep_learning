@@ -10,11 +10,14 @@
 
 from __future__ import annotations
 
+import logging
+import textwrap
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn as nn
+import yaml
 
 from lovely_deep_learning.utils.factory import dynamic_class_instantiate_from_string
 
@@ -22,6 +25,8 @@ if TYPE_CHECKING:
     from lovely_deep_learning.export.base import BaseExporter
     from lovely_deep_learning.model.weight_loader import WeightLoader
     from lovely_deep_learning.pruning.base import BasePruner
+
+logger = logging.getLogger(__name__)
 
 
 class StructureNet(nn.Module):
@@ -85,6 +90,14 @@ class StructureNet(nn.Module):
         self.layers_config = self.structure["layers"]
         self.layers = nn.ModuleDict()
         self._init_layers()
+        structure_yaml = yaml.safe_dump(
+            self.structure, sort_keys=False, allow_unicode=True
+        ).rstrip()
+        logger.info(
+            "loaded structure %s\n%s",
+            self.model_name,
+            textwrap.indent(structure_yaml, "  "),
+        )
         if pretrained:
             if weight_loader is None:
                 raise ValueError("pretrained 为 True 时需要 weight_loader。")

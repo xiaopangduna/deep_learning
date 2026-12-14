@@ -1,6 +1,9 @@
+import logging
+
 import torch
 from lovely_deep_learning.cli import LovelyLightningCLI
 
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 torch.set_float32_matmul_precision("medium")
 
 
