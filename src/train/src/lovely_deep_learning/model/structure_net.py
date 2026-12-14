@@ -34,6 +34,9 @@ class StructureNet(nn.Module):
 
     pretrained 为 True 时，层建好后调用 weight_loader.load。
 
+    Methods:
+        forward: 按 layers 的 from 顺序求值，返回 outputs 所指节点。
+
     Attributes:
         structure: 构造时传入的结构。
         inputs: structure 中的 inputs。
@@ -47,8 +50,6 @@ class StructureNet(nn.Module):
         weight_loader: 构造时存下的权重加载器。pretrained 为 False 时不调用。
 
     Note:
-        检测头先验在 Detect 构造时写入。
-        Conv 与 BN 的合并在 ObjectDetectModule 中进行。
         损失、指标和训练循环不在本类中。
     """
 

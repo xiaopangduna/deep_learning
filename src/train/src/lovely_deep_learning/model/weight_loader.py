@@ -1,4 +1,12 @@
-"""按 stages 把预训练权重写入 nn.Module。"""
+# -*- coding: utf-8 -*-
+"""
+@File    :   weight_loader.py
+@Time    :   2026/12/14
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   按 stages 把预训练权重写入 nn.Module。
+"""
 
 from __future__ import annotations
 
@@ -78,6 +86,7 @@ class WeightLoader:
             raise ValueError("weight_loader config must not be empty.")
 
         cfg = dict(cfg)
+        # 顶层只能有 map_location、strict、stages。format、path、opts 必须写在每一步里。
         disallowed = [k for k in _DISALLOWED_TOP_LEVEL_WEIGHT_KEYS if k in cfg]
         if disallowed:
             keys = ", ".join(repr(k) for k in disallowed)
@@ -107,6 +116,7 @@ class WeightLoader:
     def _normalize_step_dict(cls, step: Any, index: int) -> Dict[str, Any]:
         if not isinstance(step, dict):
             raise TypeError(f"stages[{index}] must be a dict.")
+        # 每一步要有 format 和 path。
         fmt = step.get("format")
         path = step.get("path")
         if not fmt or not path:
@@ -135,6 +145,7 @@ class WeightLoader:
 
     @classmethod
     def _validate_step_opts(cls, fmt: str, opts: Dict[str, Any], index: int) -> None:
+        # opts 的键由 format 决定。map_location、strict 只能放在顶层。
         for key in opts:
             if key in WEIGHT_GLOBAL_KEYS:
                 raise ValueError(
