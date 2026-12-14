@@ -189,20 +189,77 @@ class DAGNetWeightLoader:
         return isinstance(payload, dict) and isinstance(payload.get("state_dict"), dict)
 
     @staticmethod
-    def _map_state_dict(
+    def _match_state_dict(
         module: nn.Module,
         source: Dict[str, Any],
         *,
         prefix: str,
         slice_start: int,
-    ) -> Dict[str, Any]:
+    ) -> tuple[Dict[str, Any], List[str], List[tuple[str, tuple[int, ...], tuple[int, ...]]]]:
+        """形状和键都对上的写入 ``mapped``。键不存在、形状不同的张量留给模型原值。"""
         model_sd = module.state_dict()
-        return {
-            (prefix + src_key[slice_start:]): v
-            for src_key, v in source.items()
-            if (dst_key := prefix + src_key[slice_start:]) in model_sd
-            and model_sd[dst_key].shape == v.shape
-        }
+        mapped: Dict[str, Any] = {}
+        missing: List[str] = []
+        mismatch: List[tuple[str, tuple[int, ...], tuple[int, ...]]] = []
+        for src_key, value in source.items():
+            dst_key = prefix + src_key[slice_start:]
+            if dst_key not in model_sd:
+                missing.append(dst_key)
+                continue
+            file_shape = tuple(value.shape)
+            model_shape = tuple(model_sd[dst_key].shape)
+            if file_shape != model_shape:
+                mismatch.append((dst_key, file_shape, model_shape))
+                continue
+            mapped[dst_key] = value
+        return mapped, missing, mismatch
+
+    @staticmethod
+    def _log_load_match(
+        step: Dict[str, Any],
+        source_count: int,
+        written: int,
+        missing: List[str],
+        mismatch: List[tuple[str, tuple[int, ...], tuple[int, ...]]],
+        prefix: str,
+        slice_start: int,
+    ) -> None:
+        """全部命中打 INFO。有跳过或一个都没写入时，摘要和明细打 WARNING。"""
+        text = (
+            "DAGNet: loaded %d/%d, missing_key=%d, shape_mismatch=%d, "
+            "prefix=%r, slice=%d, path=%s"
+        )
+        if written == 0:
+            text += "; check src_key_prefix and src_key_slice_start"
+        log = logger.warning if missing or mismatch or written == 0 else logger.info
+        log(
+            text,
+            written,
+            source_count,
+            len(missing),
+            len(mismatch),
+            prefix,
+            slice_start,
+            step["path"],
+        )
+        for dst_key, file_shape, model_shape in mismatch:
+            logger.warning(
+                "DAGNet: shape mismatch, kept initial value: %s file=%s model=%s",
+                dst_key,
+                file_shape,
+                model_shape,
+            )
+        if not missing:
+            return
+        shown = ", ".join(missing[:5])
+        if len(missing) > 5:
+            logger.warning(
+                "DAGNet: key not in model (5 shown of %d): %s",
+                len(missing),
+                shown,
+            )
+            return
+        logger.warning("DAGNet: key not in model: %s", shown)
 
     def _load_mapped_state_dict(
         self, module: nn.Module, source: Dict[str, Any], step: Dict[str, Any]
@@ -210,10 +267,19 @@ class DAGNetWeightLoader:
         _, strict, prefix, slice_start = self._step_load_settings(step)
         if slice_start < 0:
             raise ValueError("'src_key_slice_start' must be a non-negative integer.")
-        mapped = self._map_state_dict(
+        mapped, missing, mismatch = self._match_state_dict(
             module, source, prefix=prefix, slice_start=slice_start
         )
         module.load_state_dict(mapped, strict=strict)
+        self._log_load_match(
+            step,
+            len(source),
+            len(mapped),
+            missing,
+            mismatch,
+            prefix,
+            slice_start,
+        )
 
     def _load_step_official(
         self, module: nn.Module, _path: Path, step: Dict[str, Any]
