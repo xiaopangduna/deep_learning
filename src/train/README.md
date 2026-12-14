@@ -294,36 +294,9 @@ checkpoint 与 `config.yaml` 在 `logs/<实验名>/version_N/`。测试 / 预测
 
 ## 分类结果写回 FiftyOne
 
-对 FiftyOne 里已有的框打分。`--sample-tags` 选图。`--class-map` 把模型输出 id 一一对应到框上的 tag，例如 `0:face_frontal,1:face_side,2:face_head`。`--box-labels head` 已经选定框。映射值必须和框上的 tag 完全一致，例如 `face_frontal`，不要写 `head-face_frontal`。带这些样本 tag 的图上，`--box-labels` 里的框都会看。短边小于配置 `min_side_px`、框无效、或数据集筛掉的框不打分，写 `eval_skip`。正好命中一个映射 tag 才打分：判错写 `eval_err` 和 `pred_<tag>`，判对只写预测标签。一个映射 tag 都没有的框也推理，写 `eval_miss_tag` 和 `pred_<tag>`，不进错误率，预测可当预标注。命中多个映射 tag 时只写 `eval_mult_tag`，不进模型。预测 id 不在映射里时，标签是 `pred_<id>`。不改真值 tag 和 `changed`。`--ckpt` 须与 `--config` 的分类头一致。
+框分类不直接改 FiftyOne。`test` 时 `SaveImageClassifierTestEvaluationCallback` 按原测试表复制一份，追加 `pred_class_id`、`pred_class_name`、`pred_confidence`。没跑到的框这三列留空。整图分类没有 `detection_id`，不写这份表。
 
-本机若已有 mongod 在 27017，脚本会默认连 `mongodb://127.0.0.1:27017`（也可用环境变量 `FIFTYONE_DATABASE_URI` 覆盖）。
-
-```bash
-uv run scripts/val_classifier_with_fiftyone.py \
-  --ckpt logs/image_classifiter_from_detect_box_head_face_mobilenet_v2_v001/version_0/checkpoints/last.ckpt \
-  --config configs/experiments/image_classifiter_from_detect_box_head_face_mobilenet_v2_v001.yaml \
-  --dataset BBM08S_head \
-  --sample-tags test_v401 \
-  --box-labels head \
-  --class-map 0:face_frontal,1:face_side,2:face_head \
-  --write-fo
-
-uv run fiftyone app launch BBM08S_head --address 0.0.0.0 --port 5151
-```
-
-左侧 **Label tags** 同时勾选两个框标签是「有其中一个即可」。要同时具备，用图片网格上方的视图栏：
-
-1. 点视图栏右侧 **+**，输入 `FilterLabels` 并回车。
-2. **field** 填 `ground_truth`，回车。
-3. **filter** 粘贴 JSON（页面不接受 Python 的 `F(...)`），回车：
-
-```json
-{"$setIsSubset": [["eval_err", "pred_face_frontal"], "$$this.tags"]}
-```
-
-4. **only_matches** 保持 `True`，**trajectories** 保持 `False`，各回车一次。
-
-网格只留下同时带这两个标签的框。其它预测类把 `pred_face_frontal` 换成对应的 `pred_<tag>`。没有映射 tag 的框用 `eval_miss_tag` 筛选，命中多个映射 tag 的框用 `eval_mult_tag` 筛选，跳过的框用 `eval_skip` 筛选。左上角视图下拉里的 **Save current filters as view** 可保存；视图栏右侧清空按钮回到完整数据集。
+写回在 data_management：`scripts/update_detection_pred_and_eval_tags_from_box_class_prediction_csv.py`。它按 `sample_id` 和 `detection_id` 对框，再用 `cx,cy,w,h` 核对位置，然后写 `pred_*`、`eval_err_class` 和 `pred_skip`。`--classes` 的顺序必须和导出测试表时一致。命令和标签规则见 data_management 的 README。
 
 ## 测试
 

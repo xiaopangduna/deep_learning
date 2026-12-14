@@ -9,7 +9,6 @@
 
 已有 ``eye_open_*`` 的框默认跳过。眼睛标签实际发生变化的框会加上 ``changed``，
 便于在 App 里按框复查。预测与原标签相同则不动。不加 ``--write`` 只出计划，不改库。
-模型加载方式与 ``val_classifier_with_fiftyone.py`` 相同。
 
 示例::
 
@@ -31,8 +30,9 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
+import copy
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -42,8 +42,15 @@ from typing import Any
 
 import pandas as pd
 import torch
+import yaml
+from lightning.pytorch.cli import instantiate_class
 from torch.utils.data import DataLoader
 from tqdm import tqdm
+
+from lovely_deep_learning.dataset.image_classifier import (
+    ImageClassifierDataset,
+    ImageClassifierFromDetectBoxDataset,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 EYE_TAG_PREFIX = "eye_open_"
@@ -52,20 +59,102 @@ CHANGED_TAG = "changed"
 DEFAULT_EXCLUDE_TAGS = ("dup_repeat_drop", "dup_near_drop")
 
 
-def reference():
-    """加载验证脚本里的模型构造函数。不修改那个文件。"""
-    name = "val_classifier_with_fiftyone"
-    cached = sys.modules.get(name)
-    if cached is not None and hasattr(cached, "load_module"):
-        return cached
-    path = Path(__file__).resolve().parent / "val_classifier_with_fiftyone.py"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"无法加载 {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+def load_yaml(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as handle:
+        payload = yaml.safe_load(handle)
+    if not isinstance(payload, dict):
+        raise ValueError(f"config must be a mapping: {path}")
+    return payload
+
+
+def data_init_args(cfg: dict[str, Any]) -> dict[str, Any]:
+    data = cfg.get("data") or {}
+    init = data.get("init_args") or {}
+    if hasattr(init, "as_dict"):
+        init = init.as_dict()
+    return dict(init)
+
+
+def parse_class_groups_from_cfg(init_args: dict[str, Any]) -> tuple[dict[int, list[int]] | None, int | None]:
+    raw = init_args.get("class_groups")
+    return ImageClassifierDataset.parse_class_groups(raw)
+
+
+def strip_pretrained_weight(model_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Avoid re-downloading official weights when loading a finetuned ckpt."""
+    cfg = copy.deepcopy(model_cfg)
+    init_args = cfg.get("init_args") or {}
+    dag = init_args.get("model")
+    if isinstance(dag, dict):
+        dag = dict(dag)
+        dag["pretrained"] = False
+        dag.pop("weight", None)
+        dag.pop("weight_loader", None)
+        init_args = dict(init_args)
+        init_args["model"] = dag
+        cfg["init_args"] = init_args
+    return cfg
+
+
+def coerce_config_value(value: Any) -> Any:
+    """Resolve YAML leftovers such as ``torch.float32`` that LightningCLI normally parses."""
+    if isinstance(value, str) and value.startswith("torch."):
+        attr = value[len("torch.") :]
+        if hasattr(torch, attr):
+            return getattr(torch, attr)
+    return value
+
+
+def instantiate_nested(spec: Any) -> Any:
+    """Recursively instantiate Lightning-style ``{class_path, init_args}`` trees."""
+    if isinstance(spec, dict) and "class_path" in spec:
+        raw_init = spec.get("init_args") or {}
+        if hasattr(raw_init, "as_dict"):
+            raw_init = raw_init.as_dict()
+        init_args = {key: instantiate_nested(value) for key, value in dict(raw_init).items()}
+        return instantiate_class((), {"class_path": spec["class_path"], "init_args": init_args})
+    if isinstance(spec, list):
+        return [instantiate_nested(item) for item in spec]
+    if isinstance(spec, tuple):
+        return tuple(instantiate_nested(item) for item in spec)
+    return coerce_config_value(spec)
+
+
+def load_module(config_path: Path, ckpt_path: Path, device: torch.device):
+    cfg = load_yaml(config_path)
+    model_cfg = cfg.get("model")
+    if not isinstance(model_cfg, dict) or "class_path" not in model_cfg:
+        raise ValueError(f"config missing model.class_path: {config_path}")
+    prepared = strip_pretrained_weight(model_cfg)
+    init_args = dict(prepared.get("init_args") or {})
+    for key in ("criterion", "postprocess", "metrics"):
+        if key in init_args:
+            init_args[key] = instantiate_nested(init_args[key])
+    prepared["init_args"] = init_args
+    module = instantiate_class((), prepared)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    state = ckpt.get("state_dict", ckpt)
+    try:
+        incompatible = module.load_state_dict(state, strict=True)
+    except RuntimeError as error:
+        raise RuntimeError(
+            "checkpoint does not match --config (check class_groups / num_classes / head size). "
+            f"detail: {error}"
+        ) from error
+    if incompatible.missing_keys or incompatible.unexpected_keys:
+        print(
+            f"warning: missing={list(incompatible.missing_keys)[:5]} "
+            f"unexpected={list(incompatible.unexpected_keys)[:5]}",
+            file=sys.stderr,
+        )
+    module.eval()
+    module.to(device)
+    return module, cfg
+
+
+def ensure_fiftyone_database_uri() -> None:
+    """Reuse an already-running mongod instead of spawning one."""
+    os.environ.setdefault("FIFTYONE_DATABASE_URI", "mongodb://127.0.0.1:27017")
 
 
 def comma_names(value: str) -> list[str]:
@@ -332,17 +421,14 @@ def write_predict_csv(path: Path, jobs: list[BoxJob]) -> None:
 
 
 def build_predict_dataset(cfg: dict[str, Any], csv_path: Path):
-    ref = reference()
-    from lovely_deep_learning.dataset.image_classifier import ImageClassifierFromDetectBoxDataset
-
-    init_args = ref.data_init_args(cfg)
+    init_args = data_init_args(cfg)
     transform_spec = init_args.get("transform_val")
     if transform_spec is None:
         raise ValueError("config data.init_args.transform_val is required")
     return ImageClassifierFromDetectBoxDataset(
         csv_paths=[csv_path],
         key_map=dict(ImageClassifierFromDetectBoxDataset.PREDICT_KEY_MAP),
-        transform=ref.instantiate_nested(transform_spec),
+        transform=instantiate_nested(transform_spec),
         norm_mean=init_args.get("norm_mean"),
         norm_std=init_args.get("norm_std"),
         box_scale=float(init_args.get("box_scale", 1.2)),
@@ -524,21 +610,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
-    ref = reference()
     if args.device:
         device = torch.device(args.device)
     else:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     try:
-        module, cfg = ref.load_module(config_path, ckpt_path, device)
-        init_args = ref.data_init_args(cfg)
-        groups, background_id = ref.parse_class_groups_from_cfg(init_args)
+        module, cfg = load_module(config_path, ckpt_path, device)
+        init_args = data_init_args(cfg)
+        groups, background_id = parse_class_groups_from_cfg(init_args)
         validate_tag_map(tag_map, groups, background_id)
     except (RuntimeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
-    ref.ensure_fiftyone_database_uri()
+    ensure_fiftyone_database_uri()
     import fiftyone as fo
 
     if not fo.dataset_exists(args.dataset):
