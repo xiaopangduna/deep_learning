@@ -6,6 +6,7 @@ from pathlib import Path
 import torch
 
 from lovely_deep_learning.model.structure_net import StructureNet
+from lovely_deep_learning.model.weight_loader import WeightLoader
 
 
 def _structure() -> dict:
@@ -52,17 +53,17 @@ def test_pretrained_keeps_prior_when_cls_bias_shape_differs(tmp_path: Path):
     net = StructureNet(
         _structure(),
         pretrained=True,
-        weight={
-            "map_location": "cpu",
-            "strict": False,
-            "stages": [
+        weight_loader=WeightLoader(
+            map_location="cpu",
+            strict=False,
+            stages=[
                 {
                     "format": "official",
                     "path": str(path),
                     "opts": {"src_key_prefix": "layers.", "src_key_slice_start": 0},
                 }
             ],
-        },
+        ),
     )
     loaded = _detect(net)
     expected = math.log(5 / 2 / (640 / 8) ** 2)

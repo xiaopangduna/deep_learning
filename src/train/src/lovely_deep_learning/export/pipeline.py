@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from lovely_deep_learning.model.structure_net import StructureNet
+from lovely_deep_learning.model.weight_loader import WeightLoader
 
 _SUFFIX_BY_FORMAT: dict[str, str] = {
     "onnx": ".onnx",
@@ -69,11 +70,11 @@ def ensure_exporter_output_paths(
 
 
 def load_pl_checkpoint_into_dagnet(dagnet: StructureNet, ckpt_path: Union[str, Path]) -> None:
-    dagnet.load_weights(
+    WeightLoader(
         map_location="cpu",
         strict=False,
         stages=[{"format": "dense", "path": str(ckpt_path)}],
-    )
+    ).load(dagnet)
 
 
 def export_dagnet(

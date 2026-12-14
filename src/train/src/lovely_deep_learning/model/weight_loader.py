@@ -1,4 +1,4 @@
-"""解析 weight.stages，并按 format 把权重写入 nn.Module。"""
+"""按 stages 把预训练权重写入 nn.Module。"""
 
 from __future__ import annotations
 
@@ -28,22 +28,45 @@ StepHandler = Callable[[nn.Module, Path, Dict[str, Any]], None]
 
 
 class WeightLoader:
-    """无状态权重加载器；``load(module, **weight_cfg)`` 按 ``stages`` 顺序应用各步。"""
+    """按 stages 顺序把预训练权重写入 nn.Module。
 
-    def __init__(self) -> None:
+    Attributes:
+        steps: 校验后的加载步骤。每一步含 format、path，以及该格式的选项。
+    """
+
+    def __init__(
+        self,
+        stages: List[Dict[str, Any]],
+        map_location: str = "cpu",
+        strict: bool = False,
+    ) -> None:
+        """校验配置并保存加载步骤。
+
+        Args:
+            stages: 按顺序执行的加载步骤。每步含 format 和 path。
+            map_location: 读入权重时使用的设备。
+            strict: 为 True 时，键或形状对不上则报错。
+        """
         self._step_handlers: Dict[str, StepHandler] = {
             "official": self._load_step_official,
             "torch_pruning": self._load_step_torch_pruning,
             "dense": self._load_step_dense,
         }
+        self.steps = self.normalize_steps(
+            {"map_location": map_location, "strict": strict, "stages": stages}
+        )
 
-    def load(self, module: nn.Module, **cfg: Any) -> None:
-        steps = self.normalize_steps(cfg)
-        for i, step in enumerate(steps):
+    def load(self, module: nn.Module) -> None:
+        """按 steps 把权重写入 module。
+
+        Args:
+            module: 接收权重的模块。
+        """
+        for i, step in enumerate(self.steps):
             logger.info(
                 "StructureNet: weight step %d/%d format=%s path=%s",
                 i + 1,
-                len(steps),
+                len(self.steps),
                 step["format"],
                 step["path"],
             )
@@ -52,15 +75,15 @@ class WeightLoader:
     @classmethod
     def normalize_steps(cls, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
         if not cfg:
-            raise ValueError("weight config must not be empty.")
+            raise ValueError("weight_loader config must not be empty.")
 
         cfg = dict(cfg)
         disallowed = [k for k in _DISALLOWED_TOP_LEVEL_WEIGHT_KEYS if k in cfg]
         if disallowed:
             keys = ", ".join(repr(k) for k in disallowed)
             raise ValueError(
-                f"weight: top-level {keys} not allowed; "
-                "use weight.stages (each step needs format and path)."
+                f"weight_loader: top-level {keys} not allowed; "
+                "use stages (each step needs format and path)."
             )
 
         global_opts = {k: cfg[k] for k in WEIGHT_GLOBAL_KEYS if k in cfg}
@@ -68,13 +91,13 @@ class WeightLoader:
         unknown = set(cfg.keys()) - allowed_top
         if unknown:
             raise ValueError(
-                f"weight: unknown top-level keys {sorted(unknown)}; "
+                f"weight_loader: unknown top-level keys {sorted(unknown)}; "
                 f"allowed: {sorted(allowed_top)}."
             )
 
         raw_stages = cfg.get("stages")
         if not isinstance(raw_stages, list) or not raw_stages:
-            raise ValueError("weight must include non-empty 'stages'.")
+            raise ValueError("weight_loader must include non-empty 'stages'.")
         return [
             {**global_opts, **cls._normalize_step_dict(s, i)}
             for i, s in enumerate(raw_stages)
@@ -83,21 +106,21 @@ class WeightLoader:
     @classmethod
     def _normalize_step_dict(cls, step: Any, index: int) -> Dict[str, Any]:
         if not isinstance(step, dict):
-            raise TypeError(f"weight.stages[{index}] must be a dict.")
+            raise TypeError(f"stages[{index}] must be a dict.")
         fmt = step.get("format")
         path = step.get("path")
         if not fmt or not path:
-            raise ValueError(f"weight.stages[{index}] requires 'format' and 'path'.")
+            raise ValueError(f"stages[{index}] requires 'format' and 'path'.")
         if fmt not in WEIGHT_FORMATS:
             raise ValueError(
-                f"weight.stages[{index}].format {fmt!r} invalid; "
+                f"stages[{index}].format {fmt!r} invalid; "
                 f"expected one of {sorted(WEIGHT_FORMATS)}."
             )
 
         extra = set(step.keys()) - _STEP_KEYS
         if extra:
             raise ValueError(
-                f"weight.stages[{index}]: unexpected keys {sorted(extra)}; "
+                f"stages[{index}]: unexpected keys {sorted(extra)}; "
                 "put format-specific options under 'opts'."
             )
 
@@ -105,7 +128,7 @@ class WeightLoader:
         if opts is None:
             opts = {}
         elif not isinstance(opts, dict):
-            raise TypeError(f"weight.stages[{index}].opts must be a dict.")
+            raise TypeError(f"stages[{index}].opts must be a dict.")
 
         cls._validate_step_opts(fmt, opts, index)
         return {"format": fmt, "path": path, **opts}
@@ -115,12 +138,12 @@ class WeightLoader:
         for key in opts:
             if key in WEIGHT_GLOBAL_KEYS:
                 raise ValueError(
-                    f"weight.stages[{index}].opts.{key} belongs at weight top level "
+                    f"stages[{index}].opts.{key} belongs at weight_loader top level "
                     f"(map_location / strict), not in opts."
                 )
             if key not in WEIGHT_OPTS_BY_FORMAT[fmt]:
                 raise ValueError(
-                    f"weight.stages[{index}].opts.{key} is not valid for format {fmt!r}; "
+                    f"stages[{index}].opts.{key} is not valid for format {fmt!r}; "
                     f"allowed: {sorted(WEIGHT_OPTS_BY_FORMAT[fmt])}."
                 )
 

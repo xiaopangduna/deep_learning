@@ -1,4 +1,4 @@
-"""按 structure 组装网络，按 from 顺序前向，并加载预训练权重。"""
+"""构建神经网络，并留有权重加载、导出和剪枝的接口。"""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from typing import TYPE_CHECKING, Any
 import torch
 import torch.nn as nn
 
-from lovely_deep_learning.model.weight_loader import WeightLoader
 from lovely_deep_learning.utils.factory import dynamic_class_instantiate_from_string
 
 if TYPE_CHECKING:
     from lovely_deep_learning.export.base import BaseExporter
+    from lovely_deep_learning.model.weight_loader import WeightLoader
     from lovely_deep_learning.pruning.base import BasePruner
 
 
 class StructureNet(nn.Module):
     """按 structure 组装各层，并按 from 顺序前向。
 
-    pretrained 为 True 时，层建好后调用 load_weights。权重字段见 WeightLoader。
+    pretrained 为 True 时，层建好后调用 weight_loader.load。
 
     Attributes:
         structure_config: 构造时传入的结构。
@@ -28,9 +28,10 @@ class StructureNet(nn.Module):
         layers_config: structure 中的 layers，前向时按这份配置取 from。
         layers: 按层名存放的子模块。
         model_name: 模型名称。
-        pretrained: 构造时是否已经加载过权重。
+        pretrained: 构造时是否要求加载权重。
         exporter: 构造时存下的导出器。本类不执行导出。
         pruner: 构造时存下的剪枝器。本类不执行剪枝。
+        weight_loader: 构造时存下的权重加载器。pretrained 为 False 时不调用。
 
     Note:
         检测头先验在 Detect 构造时写入。
@@ -41,7 +42,6 @@ class StructureNet(nn.Module):
     def __init__(
         self,
         structure: dict[str, Any],
-        weight: dict[str, Any] | None = None,
         pretrained: bool = False,
         model_name: str = "undefined",
         exporter: BaseExporter | None = None,
@@ -52,16 +52,15 @@ class StructureNet(nn.Module):
 
         Args:
             structure: 含 inputs、outputs、layers 的结构。
-            weight: 预训练权重配置。pretrained 为 True 时必填。
-            pretrained: 为 True 时，层建好后调用 load_weights。
+            pretrained: 为 True 时，层建好后调用 weight_loader.load。
             model_name: 模型名称。
             exporter: 导出器。只保存引用。
             pruner: 剪枝器。只保存引用。
-            weight_loader: 权重加载器。缺省时使用 WeightLoader。
+            weight_loader: 权重加载器。只保存引用。
 
         Raises:
             ValueError: structure 缺少必填字段。
-            ValueError: pretrained 为 True 但 weight 为空。
+            ValueError: pretrained 为 True 但 weight_loader 为空。
         """
         super().__init__()
 
@@ -71,7 +70,7 @@ class StructureNet(nn.Module):
         self.model_name = model_name
         self.exporter = exporter
         self.pruner = pruner
-        self._weight_loader = weight_loader or WeightLoader()
+        self.weight_loader = weight_loader
 
         self.inputs = self.structure_config["inputs"]
         self.outputs = self.structure_config["outputs"]
@@ -79,19 +78,9 @@ class StructureNet(nn.Module):
         self.layers = nn.ModuleDict()
         self._init_layers()
         if pretrained:
-            if not weight:
-                raise ValueError(
-                    "pretrained=True requires `weight` with non-empty `stages`."
-                )
-            self.load_weights(**weight)
-
-    def load_weights(self, **cfg: Any) -> None:
-        """按权重配置加载。字段含义见 WeightLoader。
-
-        Args:
-            **cfg: WeightLoader.load 接受的权重配置。
-        """
-        self._weight_loader.load(self, **cfg)
+            if weight_loader is None:
+                raise ValueError("pretrained 为 True 时需要 weight_loader。")
+            weight_loader.load(self)
 
     def forward(self, x: torch.Tensor | list[torch.Tensor]) -> tuple[Any, ...]:
         """按 layers 的 from 顺序求值。

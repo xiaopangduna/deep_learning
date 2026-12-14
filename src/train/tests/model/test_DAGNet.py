@@ -3,6 +3,7 @@ import torchvision.models as models
 from ultralytics import YOLO
 
 from lovely_deep_learning.model.structure_net import StructureNet
+from lovely_deep_learning.model.weight_loader import WeightLoader
 from .utils import (
     efficientnet_v2_s_config,
     mobilenet_v2_config,
@@ -18,7 +19,7 @@ from .utils import (
 def test_DAGWeightLoader_resnet18():
     config = resnet18_config
     net = StructureNet(config["structure"])
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official_resnet = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
     official_out = official_resnet(x)
@@ -29,7 +30,7 @@ def test_DAGWeightLoader_resnet18():
 def test_DAGWeightLoader_efficientnet_v2_s():
     config = efficientnet_v2_s_config
     net = StructureNet(config["structure"])
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official = models.efficientnet_v2_s(weights=models.EfficientNet_V2_S_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
     official.eval()
@@ -43,7 +44,7 @@ def test_DAGWeightLoader_efficientnet_v2_s():
 def test_DAGWeightLoader_swin_v2_t():
     config = swin_v2_t_config
     net = StructureNet(config["structure"])
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official = models.swin_v2_t(weights=models.Swin_V2_T_Weights.DEFAULT)
     x = torch.randn(1, 3, 256, 256)
     official.eval()
@@ -57,7 +58,7 @@ def test_DAGWeightLoader_swin_v2_t():
 def test_DAGWeightLoader_regnet_y_32gf():
     config = regnet_y_32gf_config
     net = StructureNet(config["structure"])
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official = models.regnet_y_32gf(weights=models.RegNet_Y_32GF_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
     official.eval()
@@ -71,7 +72,7 @@ def test_DAGWeightLoader_regnet_y_32gf():
 def test_DAGWeightLoader_mobilenet_v2():
     config = mobilenet_v2_config
     net = StructureNet(config["structure"])
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official = models.mobilenet_v2(weights=models.MobileNet_V2_Weights.IMAGENET1K_V2)
     x = torch.randn(1, 3, 224, 224)
     official.eval()
@@ -85,7 +86,7 @@ def test_DAGWeightLoader_mobilenet_v2():
 def test_DAGWeightLoader_mobilenet_v3_large():
     config = mobilenet_v3_large_config
     net = StructureNet(config["structure"])
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official = models.mobilenet_v3_large(weights=models.MobileNet_V3_Large_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
     official.eval()
@@ -99,7 +100,7 @@ def test_DAGWeightLoader_mobilenet_v3_large():
 def test_DAGWeightLoader_mobilenet_v3_small():
     config = mobilenet_v3_small_config
     net = StructureNet(config["structure"])
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.IMAGENET1K_V1)
     x = torch.randn(1, 3, 224, 224)
     official.eval()
@@ -114,7 +115,7 @@ def test_DAGWeightLoader_yolov8_n():
     config = yolov8_n_config
     net = StructureNet(config["structure"])
     net.layers["22"].stride = torch.tensor([8, 16, 32], dtype=torch.float32)
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official_model = YOLO(r"pretrained_models/yolov8n.pt")
     official_model.eval()
     net.eval()
@@ -138,7 +139,7 @@ def test_DAGWeightLoader_yolov8_n_fused_matches_official():
     config = yolov8_n_config
     net = StructureNet(config["structure"])
     net.layers["22"].stride = torch.tensor([8, 16, 32], dtype=torch.float32)
-    net.load_weights(**config["weight"])
+    WeightLoader(**config["weight_loader"]["init_args"]).load(net)
     official_model = YOLO(r"pretrained_models/yolov8n.pt")
     official_model.model.fuse()
     official_model.eval()

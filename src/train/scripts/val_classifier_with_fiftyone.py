@@ -411,6 +411,7 @@ def strip_pretrained_weight(model_cfg: dict[str, Any]) -> dict[str, Any]:
         dag = dict(dag)
         dag["pretrained"] = False
         dag.pop("weight", None)
+        dag.pop("weight_loader", None)
         init_args = dict(init_args)
         init_args["model"] = dag
         cfg["init_args"] = init_args

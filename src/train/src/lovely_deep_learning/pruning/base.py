@@ -14,6 +14,7 @@ import torch.nn as nn
 import torch_pruning as tp
 
 from lovely_deep_learning.model.structure_net import StructureNet
+from lovely_deep_learning.model.weight_loader import WeightLoader
 
 
 def _tp_component(cfg: Any, module: Any, *, field: str) -> tuple[type, dict[str, Any]]:
@@ -122,11 +123,11 @@ class BasePruner:
         """执行剪枝。``ckpt_path`` 由 CLI ``--ckpt_path`` 传入；其余见 YAML ``init_args``。"""
         ratio = float(self.tp_pruner_cfg["pruning_ratio"])
 
-        model.load_weights(
+        WeightLoader(
             map_location="cpu",
             strict=False,
             stages=[{"format": "dense", "path": str(ckpt_path)}],
-        )
+        ).load(model)
         example_inputs = self.example_inputs(model)
         ignored_layers = self.collect_ignored_layers(model)
         tp_pruner = self.build_pruner(model, example_inputs, ignored_layers)

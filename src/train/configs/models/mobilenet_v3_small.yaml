@@ -1,16 +1,18 @@
 model_name: mobilenet_v3_small
 pretrained: true
-weight:
-  map_location: cpu
-  strict: false
-  stages:
-    # IMAGENET1K_V1，Acc@1 67.668，验证短边 256。Small 只有这一份官方权重。
-    - format: official
-      path: pretrained_models/mobilenet_v3_small-047dcff4.pth
-      opts:
-        url: https://download.pytorch.org/models/mobilenet_v3_small-047dcff4.pth
-        src_key_prefix: layers.
-        src_key_slice_start: 0
+weight_loader:
+  class_path: lovely_deep_learning.model.weight_loader.WeightLoader
+  init_args:
+    map_location: cpu
+    strict: false
+    stages:
+      # IMAGENET1K_V1，Acc@1 67.668，验证短边 256。Small 只有这一份官方权重。
+      - format: official
+        path: pretrained_models/mobilenet_v3_small-047dcff4.pth
+        opts:
+          url: https://download.pytorch.org/models/mobilenet_v3_small-047dcff4.pth
+          src_key_prefix: layers.
+          src_key_slice_start: 0
 
 structure:
   inputs: [{name: input, shape: [3, 224, 224]}]

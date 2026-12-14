@@ -50,8 +50,8 @@ python scripts/train.py prune \
   --config logs/image_classifiter_IMAGE_NETTE/version_0/config.yaml \
   --ckpt_path logs/image_classifiter_IMAGE_NETTE/version_0/checkpoints/last.ckpt
 
-十、剪枝后微调：不在本文件做 CLI 自动化（避免 jsonargparse 对 ``weight`` 多键合并顺序敏感）；本地请改 YAML 的 ``weight.stages``（例如单步 ``format: torch_pruning`` + ``path: pruning*.pth``）后执行 ``fit``，或复制一份专用微调配置。
-修改 image_classifiter_IMAGE_NETTE.yaml 中 weight.stages 为 torch_pruning 步，path 指向 pruning0.50_*.pth
+十、剪枝后微调：不在本文件做 CLI 自动化（避免 jsonargparse 对 ``weight_loader`` 多键合并顺序敏感）；本地请改 YAML 的 ``weight_loader.init_args.stages``（例如单步 ``format: torch_pruning`` + ``path: pruning*.pth``）后执行 ``fit``，或复制一份专用微调配置。
+修改 image_classifiter_IMAGE_NETTE.yaml 中 weight_loader.init_args.stages 为 torch_pruning 步，path 指向 pruning0.50_*.pth
 python scripts/train.py fit \
   --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml \
   --trainer.max_epochs 5

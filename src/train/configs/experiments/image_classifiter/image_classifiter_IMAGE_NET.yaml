@@ -222,16 +222,18 @@ model:
               - {name: "2", module: torch.nn.Dropout, args: {p: 0.2, inplace: true}}
               - {name: "3", module: torch.nn.Linear, args: {in_features: 1280, out_features: 1000}}
 
-      weight:
-        map_location: cpu
-        strict: false
-        stages:
-          - format: official
-            path: pretrained_models/mobilenet_v3_large-5c1a4163.pth
-            opts:
-              url: https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth
-              src_key_prefix: layers.
-              src_key_slice_start: 0
+      weight_loader:
+        class_path: lovely_deep_learning.model.weight_loader.WeightLoader
+        init_args:
+          map_location: cpu
+          strict: false
+          stages:
+            - format: official
+              path: pretrained_models/mobilenet_v3_large-5c1a4163.pth
+              opts:
+                url: https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth
+                src_key_prefix: layers.
+                src_key_slice_start: 0
 
 
 

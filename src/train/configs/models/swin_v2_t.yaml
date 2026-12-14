@@ -1,15 +1,17 @@
 model_name: swin_v2_t
 pretrained: true
-weight:
-  map_location: cpu
-  strict: false
-  stages:
-    - format: official
-      path: pretrained_models/swin_v2_t-b137f0e2.pth
-      opts:
-        url: https://download.pytorch.org/models/swin_v2_t-b137f0e2.pth
-        src_key_prefix: layers.
-        src_key_slice_start: 0
+weight_loader:
+  class_path: lovely_deep_learning.model.weight_loader.WeightLoader
+  init_args:
+    map_location: cpu
+    strict: false
+    stages:
+      - format: official
+        path: pretrained_models/swin_v2_t-b137f0e2.pth
+        opts:
+          url: https://download.pytorch.org/models/swin_v2_t-b137f0e2.pth
+          src_key_prefix: layers.
+          src_key_slice_start: 0
 
 structure:
   inputs: [{name: input, shape: [3, 256, 256]}]

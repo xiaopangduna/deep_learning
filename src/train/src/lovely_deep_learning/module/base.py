@@ -72,6 +72,16 @@ def _instantiate_lr_scheduler(optimizer: Any, cfg: Any) -> Any:
     return instantiate_class(optimizer, parsed)
 
 
+def instantiate_structure_net(model: dict[str, Any]) -> StructureNet:
+    """把 exporter、pruner、weight_loader 的 class_path 配置实例化后构建 StructureNet。"""
+    cfg = dict(model)
+    for key in ("exporter", "pruner", "weight_loader"):
+        parsed = _class_path_cfg(cfg.get(key))
+        if parsed is not None:
+            cfg[key] = instantiate_class((), parsed)
+    return StructureNet(**cfg)
+
+
 class BaseModule(pl.LightningModule):
     """分类 / 检测共用的 LightningModule 基类。
 
@@ -134,7 +144,7 @@ class BaseModule(pl.LightningModule):
 
         self.optimizer_cfg = optimizer
         self.lr_scheduler_cfg = lr_scheduler
-        self.model: StructureNet = StructureNet(**model)
+        self.model: StructureNet = instantiate_structure_net(model)
         self.criterion = criterion
         self.postprocess = postprocess
         self.metrics = metrics

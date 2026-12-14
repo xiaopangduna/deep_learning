@@ -1,15 +1,17 @@
 model_name: resnet18
 pretrained: true
-weight:
-  map_location: cpu
-  strict: false
-  stages:
-    - format: official
-      path: pretrained_models/resnet18-f37072fd.pth
-      opts:
-        url: https://download.pytorch.org/models/resnet18-f37072fd.pth
-        src_key_prefix: layers.
-        src_key_slice_start: 0
+weight_loader:
+  class_path: lovely_deep_learning.model.weight_loader.WeightLoader
+  init_args:
+    map_location: cpu
+    strict: false
+    stages:
+      - format: official
+        path: pretrained_models/resnet18-f37072fd.pth
+        opts:
+          url: https://download.pytorch.org/models/resnet18-f37072fd.pth
+          src_key_prefix: layers.
+          src_key_slice_start: 0
 
 structure:
   inputs: [{name: input, shape: [3, 224, 224]}]
