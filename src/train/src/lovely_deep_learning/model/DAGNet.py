@@ -59,9 +59,6 @@ class DAGNet(nn.Module):
         self.layers_config = self.structure_config["layers"]
         self.layers = nn.ModuleDict()
         self._init_layers()
-        # 先写 Detect 先验，再加载。形状对得上的层会被权重覆盖；
-        # 对不上的分类头（例如 nc 不同）留下 log 先验，而不是默认的 0。
-        self._init_detect_biases()
         if pretrained:
             if not weight:
                 raise ValueError(
@@ -72,26 +69,6 @@ class DAGNet(nn.Module):
     def load_weights(self, **cfg: Any) -> None:
         """按 ``weight`` 配置加载（``stages`` 列表，可多步）。"""
         self._weight_loader.load(self, **cfg)
-
-    def _init_detect_biases(self) -> None:
-        """与官方 ``DetectionModel`` 一致：框头 bias 置 1，分类头 bias 置 log 先验。
-
-        需 YAML 里已写 ``stride``。预训练时在 ``load_weights`` 之前调用。
-        """
-        from lovely_deep_learning.nn.head import Detect
-
-        for m in self.modules():
-            if isinstance(m, Detect) and int(m.stride.numel()) == int(m.nl):
-                m.bias_init()
-
-    def fuse(self):
-        """Eval 时合并 Conv+BN，与官方 ``YOLO.val()`` / ``AutoBackend(fuse=True)`` 一致。可重复调用。"""
-        from lovely_deep_learning.nn.conv import Conv
-
-        for m in self.modules():
-            if isinstance(m, Conv) and hasattr(m, "bn"):
-                m.fuse()
-        return self
 
     def forward(self, x: Union[List[torch.Tensor], torch.Tensor]):
         if isinstance(x, torch.Tensor):

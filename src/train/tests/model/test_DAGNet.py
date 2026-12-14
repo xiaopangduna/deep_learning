@@ -142,7 +142,12 @@ def test_DAGWeightLoader_yolov8_n_fused_matches_official():
     official_model = YOLO(r"pretrained_models/yolov8n.pt")
     official_model.model.fuse()
     official_model.eval()
-    net.fuse()
+    for module in net.modules():
+        if module is net:
+            continue
+        fuse = getattr(module, "fuse", None)
+        if callable(fuse):
+            fuse()
     net.eval()
     x = torch.randn(1, 3, 640, 640)
     with torch.no_grad():

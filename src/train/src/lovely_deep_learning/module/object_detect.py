@@ -148,12 +148,15 @@ class ObjectDetectModule(BaseModule):
         )
 
     def _fuse_for_standalone_eval(self) -> None:
-        """独立 ``validate`` / ``test`` 时 fuse；``fit`` 中的 val 不 fuse，以免拿掉 BN。"""
+        """独立 ``validate`` / ``test`` 时合并 Conv+BN。``fit`` 中的 val 不合并，以免拿掉 BN。"""
         if not standalone_eval_should_fuse(self.trainer):
             return
-        fuse = getattr(self.model, "fuse", None)
-        if callable(fuse):
-            fuse()
+        for module in self.model.modules():
+            if module is self.model:
+                continue
+            fuse = getattr(module, "fuse", None)
+            if callable(fuse):
+                fuse()
 
     def on_validation_start(self) -> None:
         self._fuse_for_standalone_eval()
