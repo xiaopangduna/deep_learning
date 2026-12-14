@@ -8,7 +8,7 @@ from lightning.pytorch.cli import instantiate_class
 import torch
 from torch.optim.lr_scheduler import LRScheduler
 
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 from lovely_deep_learning.dataset.base import BaseDataset
 
 
@@ -75,7 +75,7 @@ def _instantiate_lr_scheduler(optimizer: Any, cfg: Any) -> Any:
 class BaseModule(pl.LightningModule):
     """分类 / 检测共用的 LightningModule 基类。
 
-    **YAML 注入**（Lightning CLI → ``model.init_args``）：``model``（DAGNet 结构）、
+    **YAML 注入**（Lightning CLI → ``model.init_args``）：``model``（StructureNet 结构）、
     ``optimizer``、``lr_scheduler``、``criterion``、``postprocess``、``metrics``；
     在 ``__init__`` 中校验非空并挂到 ``self.*``。
 
@@ -93,7 +93,7 @@ class BaseModule(pl.LightningModule):
     **子类职责**：本类已实现完整 train/val/test/predict 循环；子类通常只需覆写
     ``on_*_epoch_end`` 记录任务指标（如 acc / mAP），必要时覆写 ``on_fit_start`` 等。
 
-    **导出 / 剪枝**：``export()``、``prune()`` 委托 DAGNet 与 YAML 中的 exporter / pruner。
+    **导出 / 剪枝**：``export()``、``prune()`` 委托 StructureNet 与 YAML 中的 exporter / pruner。
     """
 
     def __init__(
@@ -109,7 +109,7 @@ class BaseModule(pl.LightningModule):
         super().__init__()
         if model is None:
             raise ValueError(
-                "`model` config is required in YAML (model.init_args.model / DAGNet)."
+                "`model` config is required in YAML (model.init_args.model / StructureNet)."
             )
         if optimizer is None:
             raise ValueError(
@@ -134,14 +134,14 @@ class BaseModule(pl.LightningModule):
 
         self.optimizer_cfg = optimizer
         self.lr_scheduler_cfg = lr_scheduler
-        self.model: DAGNet = DAGNet(**model)
+        self.model: StructureNet = StructureNet(**model)
         self.criterion = criterion
         self.postprocess = postprocess
         self.metrics = metrics
         self.log_train_metrics = bool(log_train_metrics)
 
     def forward(self, x: torch.Tensor) -> Any:
-        """``LightningModule`` 入口：单张量 batch 包装为 DAGNet 所需的 list 输入。"""
+        """``LightningModule`` 入口：单张量 batch 包装为 StructureNet 所需的 list 输入。"""
         return self.model([x])
 
     def _shared_step(
@@ -227,11 +227,11 @@ class BaseModule(pl.LightningModule):
         ckpt_path: Optional[Union[str, Path]] = None,
         export_format: str = "onnx",
     ) -> str:
-        """返回导出产物路径。``ckpt_path`` 仅加载 ``model.*`` 权重进 DAGNet，语义见 ``LovelyTrainer`` 类文档。"""
+        """返回导出产物路径。``ckpt_path`` 仅加载 ``model.*`` 权重进 StructureNet，语义见 ``LovelyTrainer`` 类文档。"""
         model = getattr(self, "model", None)
-        if not isinstance(model, DAGNet):
+        if not isinstance(model, StructureNet):
             raise TypeError(
-                f"{type(self).__name__}.export（第一版）要求 `self.model` 为 DAGNet，当前为 {type(model).__name__!r}。"
+                f"{type(self).__name__}.export（第一版）要求 `self.model` 为 StructureNet，当前为 {type(model).__name__!r}。"
                 "请覆写 export() 或调整模块结构。"
             )
         from lovely_deep_learning.export.pipeline import export_dagnet
@@ -259,9 +259,9 @@ class BaseModule(pl.LightningModule):
 
     def prune(self, ckpt_path: Optional[Union[str, Path]] = None) -> str:
         """剪枝导出；剪枝超参见 YAML ``pruner.init_args``，仅 ``ckpt_path`` 由 CLI 传入。"""
-        if not isinstance(self.model, DAGNet):
+        if not isinstance(self.model, StructureNet):
             raise TypeError(
-                f"{type(self).__name__}.prune 要求 `self.model` 为 DAGNet，当前为 {type(self.model).__name__!r}。"
+                f"{type(self).__name__}.prune 要求 `self.model` 为 StructureNet，当前为 {type(self.model).__name__!r}。"
             )
         if self.model.pruner is None:
             raise ValueError(

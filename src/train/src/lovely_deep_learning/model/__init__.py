@@ -1,5 +1,4 @@
-# from .object_detection import DirectionalCornerDetectionModel
-from .DAGNet import DAGNet
-from .weight_loader import DAGNetWeightLoader
+from .structure_net import StructureNet
+from .weight_loader import WeightLoader
 
-__all__ = ["DAGNet", "DAGNetWeightLoader"]
+__all__ = ["StructureNet", "WeightLoader"]

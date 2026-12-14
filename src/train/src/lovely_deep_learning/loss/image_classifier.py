@@ -9,7 +9,7 @@ import torch.nn as nn
 class ImageClassifierCriterion(nn.Module):
     """多类分类交叉熵，与检测侧 ``DetectionLossYOLOv8`` 相同由 YAML 注入。
 
-    ``forward(preds, *, net_out, net_in=None)``：``preds`` 为 DAGNet 输出列表（取
+    ``forward(preds, *, net_out, net_in=None)``：``preds`` 为 StructureNet 输出列表（取
     ``preds[0]`` 为 ``(N, C)`` logits）；标签来自 ``net_out["class_id"]``。
     ``net_in`` 预留与检测接口对称，当前未参与计算。
     """

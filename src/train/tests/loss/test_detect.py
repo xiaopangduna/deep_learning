@@ -32,7 +32,7 @@ from lovely_deep_learning.loss.object_detect import (
     merge_yolov8_hyp_args,
     _V8LossAdapter,
 )
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 # 与仓库内实验配置一致，便于本地跑 pytest
 _YOLO_PT = Path(__file__).resolve().parents[2] / "pretrained_models" / "yolov8n.pt"
 _YAML = Path(__file__).resolve().parents[2] / "configs" / "models" / "yolov8_n.yaml"
@@ -111,7 +111,7 @@ def test_dagnet_loss_finite_on_random_batch():
     """``DetectionLossYOLOv8`` 在随机 batch 上可前向、可反传。"""
     with open(_YAML, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    net = DAGNet(**cfg)
+    net = StructureNet(**cfg)
     net.train()
     det = net.layers[net.layers_config[-1]["name"]]
     crit = DetectionLossYOLOv8(nc=det.nc, reg_max=det.reg_max, stride=det.stride)
@@ -180,7 +180,7 @@ def test_detect_loss_matches_v8_detection_loss_coco8():
     torch.manual_seed(0)
     with open(_YAML, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    dag = DAGNet(**cfg)
+    dag = StructureNet(**cfg)
     dag.train()
 
     tf = T.Compose(

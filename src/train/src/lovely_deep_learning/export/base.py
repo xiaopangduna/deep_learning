@@ -26,7 +26,7 @@ def _maybe_instantiate_module(obj: Any) -> nn.Module | None:
 
 
 class ExportGraph(nn.Module):
-    """``images`` 张量 → DAGNet（list 输入）→ 可选 ``export_head``。"""
+    """``images`` 张量 → StructureNet（list 输入）→ 可选 ``export_head``。"""
 
     def __init__(self, model: nn.Module, head: nn.Module | None = None):
         super().__init__()
@@ -41,7 +41,7 @@ class ExportGraph(nn.Module):
 
 
 class DAGNetExporterWrapper(ExportGraph):
-    """兼容旧名：仅包 DAGNet 的 list 输入，不接 ``export_head``。"""
+    """兼容旧名：仅包 StructureNet 的 list 输入，不接 ``export_head``。"""
 
     def __init__(self, model: nn.Module):
         super().__init__(model, head=None)
@@ -65,7 +65,7 @@ def simplify_onnx(path: str | Path) -> None:
 
 
 class BaseExporter:
-    """通用导出：PT / ONNX。``export_head`` 有则接到 DAGNet 输出之后，无则只导网络本身。"""
+    """通用导出：PT / ONNX。``export_head`` 有则接到 StructureNet 输出之后，无则只导网络本身。"""
 
     def __init__(
         self,

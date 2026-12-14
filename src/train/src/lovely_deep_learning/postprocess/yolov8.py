@@ -1,4 +1,4 @@
-"""YOLOv8 检测头输出解码与稀疏化（DAGNet 多尺度特征 → raw → NMS / top-k）。"""
+"""YOLOv8 检测头输出解码与稀疏化（StructureNet 多尺度特征 → raw → NMS / top-k）。"""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ class YOLOv8Decode(nn.Module):
 
 class YOLOv8PostProcessor(nn.Module):
     """
-    将 ``DAGNet`` 检测分支输出解码为像素 cxcywh + 类概率的 ``raw``，再可选 ``postprocess_detections``。
+    将 ``StructureNet`` 检测分支输出解码为像素 cxcywh + 类概率的 ``raw``，再可选 ``postprocess_detections``。
 
     检测头 merge / 通道拆分 / DFL 期望与 :class:`~lovely_deep_learning.loss.object_detect.DetectionLossYOLOv8`
     共用本类下方静态方法；密集解码走 :class:`YOLOv8Decode`。可将模型输出转为
@@ -174,7 +174,7 @@ class YOLOv8PostProcessor(nn.Module):
         self.decode = YOLOv8Decode(nc=self.nc, reg_max=self.reg_max, stride=stride)
 
     def dag_out_to_raw(self, dag_out: tuple) -> torch.Tensor:
-        """``DAGNet`` 单输出元组（多尺度特征 list）→ ``raw`` ``(B, 4+nc, A)``（像素 cxcywh + sigmoid cls）。"""
+        """``StructureNet`` 单输出元组（多尺度特征 list）→ ``raw`` ``(B, 4+nc, A)``（像素 cxcywh + sigmoid cls）。"""
         feats = dag_out[0]
         if not isinstance(feats, list):
             if isinstance(feats, tuple):
@@ -199,7 +199,7 @@ class YOLOv8PostProcessor(nn.Module):
         从 **检测头多尺度特征** 一步得到 **稀疏检测结果**（本方法内部无状态，仅串联两步）。
 
         输入 ``dag_out``
-            ``DAGNet`` 前向的 **单输出节点** 包装：``dag_out[0]`` 一般为各尺度的
+            ``StructureNet`` 前向的 **单输出节点** 包装：``dag_out[0]`` 一般为各尺度的
             ``List[Tensor]``，每层 ``(B, no, H, W)``，``no = 4*reg_max + nc``；也兼容
             ``dag_out[0]`` 已是 ``(B, 4+nc, A)`` 的 ``raw`` 或 ``(raw, feats)`` 元组等少量格式
             （与 :meth:`dag_out_to_raw` 一致）。
@@ -215,7 +215,7 @@ class YOLOv8PostProcessor(nn.Module):
             具体约定见 :func:`~lovely_deep_learning.dataset.object_detect.postprocess_detections`。
 
         命名说明
-            当前名强调 ``DAGNet`` 的 ``tuple`` 包装；若希望与具体网络解耦，可改为侧重
+            当前名强调 ``StructureNet`` 的 ``tuple`` 包装；若希望与具体网络解耦，可改为侧重
             **「head 特征 → 最终框」** 或 **「decode + postprocess」** 语义的名称（例如
             与 ``forward``、``predict``、``decode`` 等团队约定对齐），再全局替换调用处即可。
         """
@@ -273,7 +273,7 @@ class YOLOv8PostProcessor(nn.Module):
         conf_thres: float | None = None,
     ) -> list[dict[str, torch.Tensor]]:
         """
-        从 ``DAGNet`` 检测输出得到 **最终预测**（解码 + NMS / top-k），格式为
+        从 ``StructureNet`` 检测输出得到 **最终预测**（解码 + NMS / top-k），格式为
         ``MeanAveragePrecision.update`` 所需的 ``preds`` 列表。
 
         同一结果可用于 metrics、可视化、统计等。

@@ -3,7 +3,7 @@
 # 用法：复制下方块到实验 YAML 的 ``model.init_args.model.pruner.init_args``，
 # 替换 ``importance_cfg`` / ``tp_pruner_cfg``，或整段复制 ``strategies`` 预设。
 #
-# ``ignored_layer_names`` 为 DAGNet.layers 顶层键（如 classifier），在实验 YAML 中单独配置。
+# ``ignored_layer_names`` 为 StructureNet.layers 顶层键（如 classifier），在实验 YAML 中单独配置。
 #
 # 常用可调参数（CLI 或实验 YAML 覆盖）：
 #   tp_pruner_cfg.init_args.pruning_ratio      默认 0.25

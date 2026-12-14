@@ -1,10 +1,10 @@
 import pytest
 
-from lovely_deep_learning.model.weight_loader import DAGNetWeightLoader
+from lovely_deep_learning.model.weight_loader import WeightLoader
 
 
 def test_normalize_official_opts_in_stage():
-    steps = DAGNetWeightLoader.normalize_steps(
+    steps = WeightLoader.normalize_steps(
         {
             "map_location": "cpu",
             "strict": False,
@@ -30,7 +30,7 @@ def test_normalize_official_opts_in_stage():
 
 
 def test_normalize_stages_pipeline():
-    steps = DAGNetWeightLoader.normalize_steps(
+    steps = WeightLoader.normalize_steps(
         {
             "map_location": "cpu",
             "strict": False,
@@ -48,7 +48,7 @@ def test_normalize_stages_pipeline():
 
 def test_normalize_rejects_top_level_format():
     with pytest.raises(ValueError, match="top-level.*'format'"):
-        DAGNetWeightLoader.normalize_steps(
+        WeightLoader.normalize_steps(
             {
                 "format": "official",
                 "path": "x.pth",
@@ -59,19 +59,19 @@ def test_normalize_rejects_top_level_format():
 
 def test_normalize_rejects_format_path_without_stages():
     with pytest.raises(ValueError, match="non-empty 'stages'|'format'"):
-        DAGNetWeightLoader.normalize_steps(
+        WeightLoader.normalize_steps(
             {"format": "official", "path": "x.pth", "map_location": "cpu"}
         )
 
 
 def test_normalize_requires_non_empty_stages():
     with pytest.raises(ValueError, match="non-empty 'stages'"):
-        DAGNetWeightLoader.normalize_steps({"map_location": "cpu", "stages": []})
+        WeightLoader.normalize_steps({"map_location": "cpu", "stages": []})
 
 
 def test_normalize_rejects_top_level_url():
     with pytest.raises(ValueError, match="unknown top-level keys"):
-        DAGNetWeightLoader.normalize_steps(
+        WeightLoader.normalize_steps(
             {
                 "map_location": "cpu",
                 "url": "https://example.com/foo.pth",
@@ -82,7 +82,7 @@ def test_normalize_rejects_top_level_url():
 
 def test_normalize_rejects_step_level_url():
     with pytest.raises(ValueError, match="unexpected keys.*url"):
-        DAGNetWeightLoader.normalize_steps(
+        WeightLoader.normalize_steps(
             {
                 "stages": [
                     {
@@ -97,4 +97,4 @@ def test_normalize_rejects_step_level_url():
 
 def test_normalize_rejects_unknown_top_level_key():
     with pytest.raises(ValueError, match="unknown top-level keys.*path_custom"):
-        DAGNetWeightLoader.normalize_steps({"path_custom": "ckpt.ckpt"})
+        WeightLoader.normalize_steps({"path_custom": "ckpt.ckpt"})

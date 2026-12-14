@@ -1,4 +1,4 @@
-"""DAGNet 权重加载：解析 ``weight.stages`` 配置并按 format 写入 ``nn.Module``。"""
+"""StructureNet 权重加载：解析 ``weight.stages`` 配置并按 format 写入 ``nn.Module``。"""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ _DISALLOWED_TOP_LEVEL_WEIGHT_KEYS = ("format", "path", "opts")
 StepHandler = Callable[[nn.Module, Path, Dict[str, Any]], None]
 
 
-class DAGNetWeightLoader:
+class WeightLoader:
     """无状态权重加载器；``load(module, **weight_cfg)`` 按 ``stages`` 顺序应用各步。"""
 
     def __init__(self) -> None:
@@ -41,7 +41,7 @@ class DAGNetWeightLoader:
         steps = self.normalize_steps(cfg)
         for i, step in enumerate(steps):
             logger.info(
-                "DAGNet: weight step %d/%d format=%s path=%s",
+                "StructureNet: weight step %d/%d format=%s path=%s",
                 i + 1,
                 len(steps),
                 step["format"],
@@ -129,7 +129,7 @@ class DAGNetWeightLoader:
         path = Path(step["path"])
 
         if fmt != "official" and not path.is_file():
-            raise FileNotFoundError(f"DAGNet: Weight file not found: {path}")
+            raise FileNotFoundError(f"StructureNet: Weight file not found: {path}")
 
         try:
             handler = self._step_handlers[fmt]
@@ -153,17 +153,17 @@ class DAGNetWeightLoader:
     @staticmethod
     def _ensure_official_file(path: str, url: str | None) -> None:
         if os.path.isfile(path):
-            logger.info("DAGNet: using local official weights at %s", path)
+            logger.info("StructureNet: using local official weights at %s", path)
             return
         if url:
-            logger.info("DAGNet: downloading official weights from %s", url)
+            logger.info("StructureNet: downloading official weights from %s", url)
             parent = os.path.dirname(path)
             if parent:
                 os.makedirs(parent, exist_ok=True)
             urllib.request.urlretrieve(url, path)
             return
         raise FileNotFoundError(
-            f"DAGNet: Weight file not found at {path} and no 'url' provided."
+            f"StructureNet: Weight file not found at {path} and no 'url' provided."
         )
 
     @staticmethod
@@ -226,7 +226,7 @@ class DAGNetWeightLoader:
     ) -> None:
         """全部命中打 INFO。有跳过或一个都没写入时，摘要和明细打 WARNING。"""
         text = (
-            "DAGNet: loaded %d/%d, missing_key=%d, shape_mismatch=%d, "
+            "StructureNet: loaded %d/%d, missing_key=%d, shape_mismatch=%d, "
             "prefix=%r, slice=%d, path=%s"
         )
         if written == 0:
@@ -244,7 +244,7 @@ class DAGNetWeightLoader:
         )
         for dst_key, file_shape, model_shape in mismatch:
             logger.warning(
-                "DAGNet: shape mismatch, kept initial value: %s file=%s model=%s",
+                "StructureNet: shape mismatch, kept initial value: %s file=%s model=%s",
                 dst_key,
                 file_shape,
                 model_shape,
@@ -254,12 +254,12 @@ class DAGNetWeightLoader:
         shown = ", ".join(missing[:5])
         if len(missing) > 5:
             logger.warning(
-                "DAGNet: key not in model (5 shown of %d): %s",
+                "StructureNet: key not in model (5 shown of %d): %s",
                 len(missing),
                 shown,
             )
             return
-        logger.warning("DAGNet: key not in model: %s", shown)
+        logger.warning("StructureNet: key not in model: %s", shown)
 
     def _load_mapped_state_dict(
         self, module: nn.Module, source: Dict[str, Any], step: Dict[str, Any]

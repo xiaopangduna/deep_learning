@@ -5,7 +5,7 @@ from pathlib import Path
 
 import torch
 
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 
 
 def _structure() -> dict:
@@ -23,12 +23,12 @@ def _structure() -> dict:
     }
 
 
-def _detect(net: DAGNet):
+def _detect(net: StructureNet):
     return net.layers["detect"]
 
 
 def test_scratch_detect_bias_is_yolo_prior():
-    net = DAGNet(_structure(), pretrained=False)
+    net = StructureNet(_structure(), pretrained=False)
     head = _detect(net)
     expected = math.log(5 / 2 / (640 / 8) ** 2)
     assert torch.allclose(head.cv2[0][-1].bias, torch.ones_like(head.cv2[0][-1].bias))
@@ -38,7 +38,7 @@ def test_scratch_detect_bias_is_yolo_prior():
 
 
 def test_pretrained_keeps_prior_when_cls_bias_shape_differs(tmp_path: Path):
-    scratch = DAGNet(_structure(), pretrained=False)
+    scratch = StructureNet(_structure(), pretrained=False)
     head = _detect(scratch)
     box_key = "detect.cv2.0.2.bias"
     cls_key = "detect.cv3.0.2.bias"
@@ -49,7 +49,7 @@ def test_pretrained_keeps_prior_when_cls_bias_shape_differs(tmp_path: Path):
     path = tmp_path / "partial.pth"
     torch.save(payload, path)
 
-    net = DAGNet(
+    net = StructureNet(
         _structure(),
         pretrained=True,
         weight={

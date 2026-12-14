@@ -40,7 +40,7 @@ trainer:
     # 冻结训练,随机初始化则不冻结，剪枝后不冻结
     - class_path: lovely_deep_learning.callback.finetuning.DAGNetMilestoneUnfreezeFinetuning
       init_args:
-        unfreeze_layers: ["classifier"]   # 自始可训的层（少）；其余 DAGNet.layers 先冻，到 unfreeze_epoch 一并解冻
+        unfreeze_layers: ["classifier"]   # 自始可训的层（少）；其余 StructureNet.layers 先冻，到 unfreeze_epoch 一并解冻
         unfreeze_epoch: 20           # 微调与max_epochs一致,剪枝后不冻结
 
   logger:
@@ -201,7 +201,7 @@ model:
       pruner:
         class_path: lovely_deep_learning.pruning.image_classifier.ImageClassifierPruner
         init_args:
-          ignored_layer_names: [classifier]  # DAGNet.layers 顶层键，非 torch_pruning 参数
+          ignored_layer_names: [classifier]  # StructureNet.layers 顶层键，非 torch_pruning 参数
           importance_cfg:
             class_name: GroupMagnitudeImportance
             init_args:

@@ -448,7 +448,7 @@ def load_module(config_path: Path, ckpt_path: Path, device: torch.device):
     model_cfg = cfg.get("model")
     if not isinstance(model_cfg, dict) or "class_path" not in model_cfg:
         raise ValueError(f"config missing model.class_path: {config_path}")
-    # BaseModule keeps optimizer / lr_scheduler / DAGNet ``model`` as dicts;
+    # BaseModule keeps optimizer / lr_scheduler / StructureNet ``model`` as dicts;
     # only criterion / postprocess / metrics are objects.
     prepared = strip_pretrained_weight(model_cfg)
     init_args = dict(prepared.get("init_args") or {})

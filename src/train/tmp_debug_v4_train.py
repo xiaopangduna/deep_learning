@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader
 
 from lovely_deep_learning.dataset.object_detect import ObjectDetectDataset
 from lovely_deep_learning.loss.object_detect import DetectionLossYOLOv8
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 from lovely_deep_learning.module.base import _instantiate_lr_scheduler
 from lightning.pytorch.cli import instantiate_class
 
@@ -106,7 +106,7 @@ def main() -> None:
                 no2[k] = v
         net_out_gpu.append(no2)
 
-    dag = DAGNet(**model_cfg).to(device)
+    dag = StructureNet(**model_cfg).to(device)
     crit = DetectionLossYOLOv8(
         nc=80, reg_max=16, stride=[8, 16, 32], box_gain=7.5, cls_gain=0.5, dfl_gain=1.5, tal_topk=10
     )

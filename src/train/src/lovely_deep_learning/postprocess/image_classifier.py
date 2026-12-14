@@ -1,4 +1,4 @@
-"""分类 DAGNet 输出 → softmax / argmax，供 metrics 与回调统一消费。"""
+"""分类 StructureNet 输出 → softmax / argmax，供 metrics 与回调统一消费。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import torch.nn.functional as F
 
 class ImageClassifierPostProcessor(nn.Module):
     """
-    将 ``DAGNet`` 分类输出转为固定字典，与 ``YOLOv8PostProcessor.run`` 用法对齐。
+    将 ``StructureNet`` 分类输出转为固定字典，与 ``YOLOv8PostProcessor.run`` 用法对齐。
 
     ``run(dag_out)`` 返回键：``logits`` ``(N,C)``、``probs``、``pred_ids``、``pred_conf``。
     ``ImageClassifierMetric.update(stage, post_out, net_out)`` 从 ``post_out`` / ``net_out`` 取张量。

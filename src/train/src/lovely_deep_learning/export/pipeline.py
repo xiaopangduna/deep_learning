@@ -1,4 +1,4 @@
-"""Shared export path: default output locations, PL ckpt → DAGNet, exporter.export.
+"""Shared export path: default output locations, PL ckpt → StructureNet, exporter.export.
 
 第一版对外只暴露 ``ckpt_path``（可选）与 ``export_format``；由 :class:`~lovely_deep_learning.module.base.BaseModule` / CLI 传入。
 """
@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional, Union
 
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 
 _SUFFIX_BY_FORMAT: dict[str, str] = {
     "onnx": ".onnx",
@@ -27,7 +27,7 @@ def normalize_export_format(fmt: str) -> str:
 
 
 def compute_default_output_path(
-    dagnet: DAGNet,
+    dagnet: StructureNet,
     *,
     ckpt_path: Optional[Union[str, Path]],
     export_format: str,
@@ -42,13 +42,13 @@ def compute_default_output_path(
 
 
 def ensure_exporter_output_paths(
-    dagnet: DAGNet,
+    dagnet: StructureNet,
     *,
     ckpt_path: Optional[Union[str, Path]] = None,
     export_format: str = "onnx",
 ) -> None:
     if dagnet.exporter is None:
-        raise ValueError("DAGNet.exporter 为 None，请在 YAML 中配置 model.init_args.model.exporter。")
+        raise ValueError("StructureNet.exporter 为 None，请在 YAML 中配置 model.init_args.model.exporter。")
     fmt = normalize_export_format(export_format)
     default_out = compute_default_output_path(dagnet, ckpt_path=ckpt_path, export_format=fmt)
     s = str(default_out)
@@ -68,7 +68,7 @@ def ensure_exporter_output_paths(
         dagnet.exporter.trt_cfg = cfg
 
 
-def load_pl_checkpoint_into_dagnet(dagnet: DAGNet, ckpt_path: Union[str, Path]) -> None:
+def load_pl_checkpoint_into_dagnet(dagnet: StructureNet, ckpt_path: Union[str, Path]) -> None:
     dagnet.load_weights(
         map_location="cpu",
         strict=False,
@@ -77,7 +77,7 @@ def load_pl_checkpoint_into_dagnet(dagnet: DAGNet, ckpt_path: Union[str, Path]) 
 
 
 def export_dagnet(
-    dagnet: DAGNet,
+    dagnet: StructureNet,
     *,
     ckpt_path: Optional[Union[str, Path]] = None,
     export_format: str = "onnx",
@@ -87,5 +87,5 @@ def export_dagnet(
         load_pl_checkpoint_into_dagnet(dagnet, ckpt_path)
     fmt = normalize_export_format(export_format)
     if dagnet.exporter is None:
-        raise ValueError("DAGNet.exporter 为 None，请在 YAML 中配置 model.init_args.model.exporter。")
+        raise ValueError("StructureNet.exporter 为 None，请在 YAML 中配置 model.init_args.model.exporter。")
     return dagnet.exporter.export(model=dagnet, export_format=fmt)

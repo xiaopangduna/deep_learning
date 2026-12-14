@@ -5,19 +5,19 @@ import torch
 import torch.nn as nn
 
 from lovely_deep_learning.export.base import BaseExporter
-from lovely_deep_learning.model.weight_loader import DAGNetWeightLoader
+from lovely_deep_learning.model.weight_loader import WeightLoader
 from lovely_deep_learning.utils.factory import dynamic_class_instantiate_from_string
 
 if TYPE_CHECKING:
     from lovely_deep_learning.pruning.base import BasePruner
 
 
-class DAGNet(nn.Module):
+class StructureNet(nn.Module):
     """按有向无环图组装的 ``nn.Module``：根据 ``structure`` 递归实例化各层，``forward`` 按拓扑顺序求值。
 
     ``forward`` 接收与 ``inputs`` 顺序一致的张量列表，返回 ``outputs`` 中每项 ``from`` 所指节点的输出元组。
     权重可通过构造参数 ``pretrained`` + ``weight`` 加载，或事后调用 :meth:`load_weights`（委托
-    :class:`~lovely_deep_learning.model.weight_loader.DAGNetWeightLoader`）。
+    :class:`~lovely_deep_learning.model.weight_loader.WeightLoader`）。
 
     ``weight`` 配置::
 
@@ -42,7 +42,7 @@ class DAGNet(nn.Module):
         model_name="undefined",
         exporter: BaseExporter | None = None,
         pruner: "BasePruner | None" = None,
-        weight_loader: DAGNetWeightLoader | None = None,
+        weight_loader: WeightLoader | None = None,
     ):
         super().__init__()
 
@@ -52,7 +52,7 @@ class DAGNet(nn.Module):
         self.model_name = model_name
         self.exporter = exporter
         self.pruner = pruner
-        self._weight_loader = weight_loader or DAGNetWeightLoader()
+        self._weight_loader = weight_loader or WeightLoader()
 
         self.inputs = self.structure_config["inputs"]
         self.outputs = self.structure_config["outputs"]

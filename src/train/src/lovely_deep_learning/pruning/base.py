@@ -1,7 +1,7 @@
 """剪枝策略基类。
 
 - ``importance_cfg`` / ``tp_pruner_cfg``：``class_name`` + ``init_args``，对应 torch_pruning。
-- ``ignored_layer_names``：DAGNet ``layers`` 顶层键，剪枝时转为 ``ignored_layers`` 模块列表。
+- ``ignored_layer_names``：StructureNet ``layers`` 顶层键，剪枝时转为 ``ignored_layers`` 模块列表。
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import torch
 import torch.nn as nn
 import torch_pruning as tp
 
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 
 
 def _tp_component(cfg: Any, module: Any, *, field: str) -> tuple[type, dict[str, Any]]:
@@ -37,7 +37,7 @@ def _tp_component(cfg: Any, module: Any, *, field: str) -> tuple[type, dict[str,
 
 
 class BasePruner:
-    """可插拔剪枝策略，由 YAML 注入 DAGNet.pruner，经 Module 调用。"""
+    """可插拔剪枝策略，由 YAML 注入 StructureNet.pruner，经 Module 调用。"""
 
     def __init__(
         self,
@@ -61,7 +61,7 @@ class BasePruner:
         self._pruner_cls = pruner_cls
         self.tp_pruner_cfg = args
 
-    def collect_ignored_layers(self, dagnet: DAGNet) -> List[nn.Module]:
+    def collect_ignored_layers(self, dagnet: StructureNet) -> List[nn.Module]:
         ignored: List[nn.Module] = []
         for name in self.ignored_layer_names:
             if name not in dagnet.layers:
@@ -69,17 +69,17 @@ class BasePruner:
             ignored.append(dagnet.layers[name])
         return ignored
 
-    def example_inputs(self, dagnet: DAGNet) -> torch.Tensor:
+    def example_inputs(self, dagnet: StructureNet) -> torch.Tensor:
         shape = dagnet.inputs[0].get("shape")
         if not shape:
-            raise ValueError("DAGNet.inputs[0] 缺少 shape。")
+            raise ValueError("StructureNet.inputs[0] 缺少 shape。")
         return torch.randn(1, *shape)
 
-    def post_prune(self, dagnet: DAGNet) -> None:
+    def post_prune(self, dagnet: StructureNet) -> None:
         """剪枝后修补静态属性（ViT/Swin 等可覆写）。"""
 
     def build_pruner(
-        self, dagnet: DAGNet, example_inputs: torch.Tensor, ignored_layers: List[nn.Module]
+        self, dagnet: StructureNet, example_inputs: torch.Tensor, ignored_layers: List[nn.Module]
     ):
         for p in dagnet.parameters():
             p.requires_grad_(True)
@@ -92,7 +92,7 @@ class BasePruner:
         )
 
     def run_pruning(
-        self, dagnet: DAGNet, pruner: Any, example_inputs: torch.Tensor
+        self, dagnet: StructureNet, pruner: Any, example_inputs: torch.Tensor
     ) -> tuple[int, int, float, float]:
         dagnet.eval()
         base_macs, base_nparams = tp.utils.count_ops_and_params(dagnet, example_inputs)
@@ -118,7 +118,7 @@ class BasePruner:
     ) -> Path:
         return type(self).default_output_path_for_ratio(ckpt_path, pruning_ratio)
 
-    def prune(self, model: DAGNet, *, ckpt_path: Union[str, Path]) -> str:
+    def prune(self, model: StructureNet, *, ckpt_path: Union[str, Path]) -> str:
         """执行剪枝。``ckpt_path`` 由 CLI ``--ckpt_path`` 传入；其余见 YAML ``init_args``。"""
         ratio = float(self.tp_pruner_cfg["pruning_ratio"])
 

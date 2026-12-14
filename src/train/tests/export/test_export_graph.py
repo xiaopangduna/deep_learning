@@ -9,7 +9,7 @@ from lovely_deep_learning.postprocess.yolov8 import YOLOv8Decode
 
 
 class _FakeDAGNet(nn.Module):
-    """Mimics DAGNet detect output: tuple wrapping a list of 3 feature maps."""
+    """Mimics StructureNet detect output: tuple wrapping a list of 3 feature maps."""
 
     def forward(self, x):
         images = x[0]

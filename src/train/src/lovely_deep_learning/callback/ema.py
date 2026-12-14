@@ -16,7 +16,7 @@ import torch.nn as nn
 
 
 class ModelEMACallback(pl.Callback):
-    """对 ``pl_module.model``（DAGNet）做 EMA；默认 ``decay=0.9999``、``tau=2000``。"""
+    """对 ``pl_module.model``（StructureNet）做 EMA；默认 ``decay=0.9999``、``tau=2000``。"""
 
     def __init__(self, decay: float = 0.9999, tau: int = 2000) -> None:
         super().__init__()

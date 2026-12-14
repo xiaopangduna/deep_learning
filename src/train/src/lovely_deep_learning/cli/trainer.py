@@ -23,7 +23,7 @@ class LovelyTrainer(Trainer):
 
     - 仅 **``export_format``** 与可选 **``ckpt_path``**；ONNX/PT 细节仍来自 YAML ``exporter``。
     - ``ckpt_path`` 经 ``BaseModule.export`` → ``export_dagnet``：只把 checkpoint 里 **``model.`` 前缀**
-      的权重加载到 DAGNet，再调用 ``DAGNet.export``；**不**恢复优化器 / epoch（与 ``fit`` 不同）。
+      的权重加载到 StructureNet，再调用 ``StructureNet.export``；**不**恢复优化器 / epoch（与 ``fit`` 不同）。
     """
 
     def export(

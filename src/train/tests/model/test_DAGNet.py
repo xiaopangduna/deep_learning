@@ -2,7 +2,7 @@ import torch
 import torchvision.models as models
 from ultralytics import YOLO
 
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 from .utils import (
     efficientnet_v2_s_config,
     mobilenet_v2_config,
@@ -17,7 +17,7 @@ from .utils import (
 
 def test_DAGWeightLoader_resnet18():
     config = resnet18_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.load_weights(**config["weight"])
     official_resnet = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
@@ -28,7 +28,7 @@ def test_DAGWeightLoader_resnet18():
 
 def test_DAGWeightLoader_efficientnet_v2_s():
     config = efficientnet_v2_s_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.load_weights(**config["weight"])
     official = models.efficientnet_v2_s(weights=models.EfficientNet_V2_S_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
@@ -42,7 +42,7 @@ def test_DAGWeightLoader_efficientnet_v2_s():
 
 def test_DAGWeightLoader_swin_v2_t():
     config = swin_v2_t_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.load_weights(**config["weight"])
     official = models.swin_v2_t(weights=models.Swin_V2_T_Weights.DEFAULT)
     x = torch.randn(1, 3, 256, 256)
@@ -56,7 +56,7 @@ def test_DAGWeightLoader_swin_v2_t():
 
 def test_DAGWeightLoader_regnet_y_32gf():
     config = regnet_y_32gf_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.load_weights(**config["weight"])
     official = models.regnet_y_32gf(weights=models.RegNet_Y_32GF_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
@@ -70,7 +70,7 @@ def test_DAGWeightLoader_regnet_y_32gf():
 
 def test_DAGWeightLoader_mobilenet_v2():
     config = mobilenet_v2_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.load_weights(**config["weight"])
     official = models.mobilenet_v2(weights=models.MobileNet_V2_Weights.IMAGENET1K_V2)
     x = torch.randn(1, 3, 224, 224)
@@ -84,7 +84,7 @@ def test_DAGWeightLoader_mobilenet_v2():
 
 def test_DAGWeightLoader_mobilenet_v3_large():
     config = mobilenet_v3_large_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.load_weights(**config["weight"])
     official = models.mobilenet_v3_large(weights=models.MobileNet_V3_Large_Weights.DEFAULT)
     x = torch.randn(1, 3, 224, 224)
@@ -98,7 +98,7 @@ def test_DAGWeightLoader_mobilenet_v3_large():
 
 def test_DAGWeightLoader_mobilenet_v3_small():
     config = mobilenet_v3_small_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.load_weights(**config["weight"])
     official = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.IMAGENET1K_V1)
     x = torch.randn(1, 3, 224, 224)
@@ -112,7 +112,7 @@ def test_DAGWeightLoader_mobilenet_v3_small():
 
 def test_DAGWeightLoader_yolov8_n():
     config = yolov8_n_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.layers["22"].stride = torch.tensor([8, 16, 32], dtype=torch.float32)
     net.load_weights(**config["weight"])
     official_model = YOLO(r"pretrained_models/yolov8n.pt")
@@ -136,7 +136,7 @@ def test_DAGWeightLoader_yolov8_n():
 
 def test_DAGWeightLoader_yolov8_n_fused_matches_official():
     config = yolov8_n_config
-    net = DAGNet(config["structure"])
+    net = StructureNet(config["structure"])
     net.layers["22"].stride = torch.tensor([8, 16, 32], dtype=torch.float32)
     net.load_weights(**config["weight"])
     official_model = YOLO(r"pretrained_models/yolov8n.pt")
@@ -179,7 +179,7 @@ def test_integer_child_names_from_yaml_reload():
             }
         ],
     }
-    net = DAGNet(structure)
+    net = StructureNet(structure)
     out = net(torch.randn(2, 3, 8, 8))[0]
     assert out.shape == (2, 2)
     assert "0" in net.layers["head"]._modules

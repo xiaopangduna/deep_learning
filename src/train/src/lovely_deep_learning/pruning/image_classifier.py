@@ -1,4 +1,4 @@
-"""图像分类 DAGNet 剪枝：逻辑见 :class:`~lovely_deep_learning.pruning.base.BasePruner`。"""
+"""图像分类 StructureNet 剪枝：逻辑见 :class:`~lovely_deep_learning.pruning.base.BasePruner`。"""
 
 from __future__ import annotations
 

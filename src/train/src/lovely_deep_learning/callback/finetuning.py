@@ -7,13 +7,13 @@ from lightning.pytorch.callbacks import BaseFinetuning
 from lightning.pytorch.utilities.rank_zero import rank_zero_info
 from typing_extensions import override
 
-from lovely_deep_learning.model.DAGNet import DAGNet
+from lovely_deep_learning.model.structure_net import StructureNet
 
 
 class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
-    """Milestone finetuning for ``DAGNet``: list **unfreeze_layers** (few), freeze the rest until one epoch.
+    """Milestone finetuning for ``StructureNet``: list **unfreeze_layers** (few), freeze the rest until one epoch.
 
-    ``unfreeze_layers`` names ``DAGNet.layers`` keys that stay ``requires_grad=True`` from epoch 0
+    ``unfreeze_layers`` names ``StructureNet.layers`` keys that stay ``requires_grad=True`` from epoch 0
     (typically the last few blocks). All **other** layer keys are frozen first; at ``unfreeze_epoch``
     they are unfrozen together as **one** new param group. The new group's lr matches
     ``optimizer.param_groups[0]["lr"]`` at that moment.
@@ -37,7 +37,7 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
 
         if not self._unfreeze_layers:
             raise ValueError(
-                "`unfreeze_layers` must name at least one `DAGNet.layers` key to keep training from epoch 0."
+                "`unfreeze_layers` must name at least one `StructureNet.layers` key to keep training from epoch 0."
             )
         if self._unfreeze_epoch < 0:
             raise ValueError("`unfreeze_epoch` must be >= 0.")
@@ -63,16 +63,16 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
         self._frozen_layers = tuple(sd.pop("dagnet_frozen_layers", []))
         super().load_state_dict(sd)
 
-    def _dag(self, pl_module: pl.LightningModule) -> DAGNet:
+    def _dag(self, pl_module: pl.LightningModule) -> StructureNet:
         model = getattr(pl_module, "model", None)
-        if not isinstance(model, DAGNet):
+        if not isinstance(model, StructureNet):
             raise TypeError(
-                f"{self.__class__.__name__} requires `pl_module.model` to be a DAGNet, "
+                f"{self.__class__.__name__} requires `pl_module.model` to be a StructureNet, "
                 f"got {type(model).__name__!r}."
             )
         return model
 
-    def _derive_frozen(self, dag: DAGNet) -> tuple[str, ...]:
+    def _derive_frozen(self, dag: StructureNet) -> tuple[str, ...]:
         all_keys = set(dag.layers.keys())
         tab = set(self._unfreeze_layers)
         unknown = sorted(tab - all_keys)
@@ -80,7 +80,7 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
             known = ", ".join(sorted(all_keys))
             raise KeyError(
                 f"Unknown `unfreeze_layers` DAG layer name(s) {unknown!r}. "
-                f"Valid `DAGNet.layers` keys: {known}"
+                f"Valid `StructureNet.layers` keys: {known}"
             )
         frozen = sorted(all_keys - tab)
         return tuple(frozen)

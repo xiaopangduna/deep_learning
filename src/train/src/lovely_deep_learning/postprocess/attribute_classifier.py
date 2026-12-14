@@ -1,4 +1,4 @@
-"""属性 DAGNet 输出 → sigmoid / 阈值，供 metrics 消费。"""
+"""属性 StructureNet 输出 → sigmoid / 阈值，供 metrics 消费。"""
 
 from __future__ import annotations
 

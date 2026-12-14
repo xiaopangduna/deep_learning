@@ -40,7 +40,7 @@ src/train/
 │   ├── dataset/                # CSV → Dataset
 │   ├── data_module/            # Lightning DataModule
 │   ├── nn/                     # 网络积木（Conv、C2f、MobileNet 等）
-│   ├── model/                  # DAGNet 与权重加载
+│   ├── model/                  # StructureNet 与权重加载
 │   ├── module/                 # LightningModule（分类 / 检测）
 │   ├── loss/ metric/ postprocess/
 │   ├── pruning/ export/        # 剪枝与 ONNX/PT 导出
@@ -48,7 +48,7 @@ src/train/
 ├── scripts/                    # 训练入口与数据表脚本
 ├── configs/
 │   ├── experiments/            # 一份 YAML = 一次完整实验
-│   ├── models/                 # 可复用的 DAGNet 结构
+│   ├── models/                 # 可复用的 StructureNet 结构
 │   ├── callbacks/ optim/ pruner/ transforms/
 ├── tests/
 ├── datasets/                   # 数据不进 Git；各目录 README.md 说明下载与布局
@@ -144,7 +144,7 @@ Lightning CLI 参数可覆盖 YAML，例如 `--trainer.max_epochs 5`、`--traine
 
 ## 实验配置
 
-`configs/experiments/` 下一份 YAML 就是一次实验，通常包含 `trainer`、`data`、`model`（DAGNet + optimizer / loss / exporter / pruner）。
+`configs/experiments/` 下一份 YAML 就是一次实验，通常包含 `trainer`、`data`、`model`（StructureNet + optimizer / loss / exporter / pruner）。
 
 | 配置 | 任务 | 数据 |
 |------|------|------|
