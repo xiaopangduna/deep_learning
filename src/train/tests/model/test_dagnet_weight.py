@@ -3,8 +3,13 @@ import pytest
 from lovely_deep_learning.model.weight_loader import WeightLoader
 
 
+def _flatten_after_validate(cfg):
+    WeightLoader._validate_stages_config(cfg)
+    return WeightLoader._flatten_stages(cfg)
+
+
 def test_normalize_official_opts_in_stage():
-    steps = WeightLoader.normalize_steps(
+    steps = _flatten_after_validate(
         {
             "map_location": "cpu",
             "strict": False,
@@ -30,7 +35,7 @@ def test_normalize_official_opts_in_stage():
 
 
 def test_normalize_stages_pipeline():
-    steps = WeightLoader.normalize_steps(
+    steps = _flatten_after_validate(
         {
             "map_location": "cpu",
             "strict": False,
@@ -48,7 +53,7 @@ def test_normalize_stages_pipeline():
 
 def test_normalize_rejects_top_level_format():
     with pytest.raises(ValueError, match="top-level.*'format'"):
-        WeightLoader.normalize_steps(
+        WeightLoader._validate_stages_config(
             {
                 "format": "official",
                 "path": "x.pth",
@@ -59,19 +64,19 @@ def test_normalize_rejects_top_level_format():
 
 def test_normalize_rejects_format_path_without_stages():
     with pytest.raises(ValueError, match="non-empty 'stages'|'format'"):
-        WeightLoader.normalize_steps(
+        WeightLoader._validate_stages_config(
             {"format": "official", "path": "x.pth", "map_location": "cpu"}
         )
 
 
 def test_normalize_requires_non_empty_stages():
     with pytest.raises(ValueError, match="non-empty 'stages'"):
-        WeightLoader.normalize_steps({"map_location": "cpu", "stages": []})
+        WeightLoader._validate_stages_config({"map_location": "cpu", "stages": []})
 
 
 def test_normalize_rejects_top_level_url():
     with pytest.raises(ValueError, match="unknown top-level keys"):
-        WeightLoader.normalize_steps(
+        WeightLoader._validate_stages_config(
             {
                 "map_location": "cpu",
                 "url": "https://example.com/foo.pth",
@@ -82,7 +87,7 @@ def test_normalize_rejects_top_level_url():
 
 def test_normalize_rejects_step_level_url():
     with pytest.raises(ValueError, match="unexpected keys.*url"):
-        WeightLoader.normalize_steps(
+        WeightLoader._validate_stages_config(
             {
                 "stages": [
                     {
@@ -97,4 +102,4 @@ def test_normalize_rejects_step_level_url():
 
 def test_normalize_rejects_unknown_top_level_key():
     with pytest.raises(ValueError, match="unknown top-level keys.*path_custom"):
-        WeightLoader.normalize_steps({"path_custom": "ckpt.ckpt"})
+        WeightLoader._validate_stages_config({"path_custom": "ckpt.ckpt"})
