@@ -1,4 +1,4 @@
-"""StructureNet 权重加载：解析 ``weight.stages`` 配置并按 format 写入 ``nn.Module``。"""
+"""解析 weight.stages，并按 format 把权重写入 nn.Module。"""
 
 from __future__ import annotations
 
