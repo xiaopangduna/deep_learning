@@ -1,4 +1,12 @@
-"""构建神经网络，并留有权重加载、导出和剪枝的接口。"""
+# -*- coding: utf-8 -*-
+"""
+@File    :   structure_net.py
+@Time    :   2026/12/14 17:22:00
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   2.0
+@Desc    :   构建神经网络，并留有权重加载、导出和剪枝的接口。
+"""
 
 from __future__ import annotations
 
