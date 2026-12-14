@@ -44,13 +44,13 @@ trainer:
     - class_path: lovely_deep_learning.callback.finetuning.DAGNetMilestoneUnfreezeFinetuning
       init_args:
         unfreeze_layers: ["classifier"]   # 自始可训的层（少）；其余 StructureNet.layers 先冻，到 unfreeze_epoch 一并解冻
-        unfreeze_epoch: 15          # 微调与max_epochs一致,剪枝后不冻结
+        unfreeze_epoch: 20          # 微调与max_epochs一致,剪枝后不冻结
   logger:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
         name: face_attr_LFWA_14_mobilenet_v3
-        version: null
+        version: null`
 
 data:
   class_path: lovely_deep_learning.data_module.attribute_classifier.AttributeFromDetectBoxDataModule
@@ -60,12 +60,12 @@ data:
     train_csv_paths:
       - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     val_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_val_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     test_csv_paths:
       - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
-      - tmp/dataset/head-atr/public_data_lfwa_val_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     predict_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_val_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     attribute_columns:
       - attr_age_0
       - attr_age_1
@@ -137,8 +137,8 @@ model:
     lr_scheduler:
       class_path: torch.optim.lr_scheduler.CosineAnnealingLR
       init_args:
-        T_max: 30
-        eta_min: 1.0e-5
+        T_max: 20
+        eta_min: 1.0e-4
     criterion:
       class_path: lovely_deep_learning.loss.attribute_classifier.AttributeClassifierCriterion
     postprocess:
