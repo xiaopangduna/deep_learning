@@ -79,7 +79,7 @@ data:
     norm_std: null
     batch_size: 64
     val_batch_size: 128
-    num_workers: 8
+    num_workers: 16
     transform_train:
       class_path: lovely_deep_learning.transforms.yolov8_train.YOLOv8TrainAugment
       init_args:

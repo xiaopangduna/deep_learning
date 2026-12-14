@@ -52,10 +52,15 @@ class ModelEMACallback(pl.Callback):
         self.updates += 1
         d = self.decay_at(self.updates)
         msd = model.state_dict()
+        ema_v = []
+        model_v = []
         for k, v in self.ema.state_dict().items():
             if not v.is_floating_point():
                 continue
-            v.copy_(v * d + (1.0 - d) * msd[k].detach())
+            ema_v.append(v)
+            model_v.append(msd[k].detach())
+        if ema_v:
+            torch._foreach_lerp_(ema_v, model_v, 1.0 - d)
 
     def on_train_batch_end(
         self,

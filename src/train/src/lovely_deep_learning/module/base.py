@@ -147,7 +147,10 @@ class BaseModule(pl.LightningModule):
     def _shared_step(
         self, batch: Any, stage: str
     ) -> tuple[torch.Tensor, Any, Any, int]:
-        """train / val / test 共用：前向 → loss → postprocess → 更新 metrics。
+        """train / val / test 共用：前向 → loss。验证和测试再做 postprocess。
+
+        训练默认不算 mAP（``log_train_metrics=false``）时不做解码和 NMS。
+        官方训练步同样只做前向、损失和反向。``metric_preds`` 此时为 ``None``。
 
         Returns:
             ``(loss, metric_preds, net_out, batch_size)``。
@@ -160,9 +163,10 @@ class BaseModule(pl.LightningModule):
         preds = self(imgs)
         loss = self.criterion(preds, net_out=net_out, net_in=net_in)
 
-        with torch.inference_mode():
-            metric_preds = self.postprocess.run(preds)
-            if stage != "train" or self.log_train_metrics:
+        metric_preds = None
+        if stage != "train" or self.log_train_metrics:
+            with torch.inference_mode():
+                metric_preds = self.postprocess.run(preds)
                 self.metrics.update(stage, metric_preds, net_out)
 
         return loss, metric_preds, net_out, batch_size
