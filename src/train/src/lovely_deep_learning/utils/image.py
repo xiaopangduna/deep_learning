@@ -5,10 +5,12 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   读取图像并按 EXIF 转正，再在 BGR 数组与 RGB uint8 张量之间转换。
+@Desc    :   读图、按框裁切、反归一化，以及在图上写类别文字。
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 
 import cv2
 import numpy as np
@@ -120,3 +122,185 @@ def convert_img_from_tensor_to_numpy_uint8(img: torch.Tensor) -> np.ndarray:
         img_np = cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
 
     return img_np
+
+
+def tensor_to_bgr(
+    img: torch.Tensor,
+    norm_mean: Sequence[float] | None,
+    norm_std: Sequence[float] | None,
+) -> np.ndarray:
+    """把 (C, H, W) 张量转成 BGR uint8。
+
+    给了均值和方差就先反归一化。没给时只接受 [0, 1] 或 [0, 255]。
+    通道数必须和均值方差一致。
+
+    Raises:
+        ValueError: 形状不是 (C, H, W)、通道对不上，或数值不像未标准化的图像。
+    """
+    img = img.detach().cpu().float()
+    if img.ndim != 3:
+        raise ValueError(f"图像张量须为 (C, H, W)，收到 shape={tuple(img.shape)}")
+    if norm_mean is not None and norm_std is not None:
+        channels = img.shape[0]
+        if len(norm_mean) != channels or len(norm_std) != channels:
+            raise ValueError(
+                "norm_mean、norm_std 的通道数须与图像一致："
+                f"图像 C={channels}，mean={len(norm_mean)}，std={len(norm_std)}"
+            )
+        mean = torch.tensor(norm_mean, dtype=img.dtype).view(channels, 1, 1)
+        std = torch.tensor(norm_std, dtype=img.dtype).view(channels, 1, 1)
+        img = torch.clamp(img * std + mean, 0, 1)
+    else:
+        img_min = float(img.min())
+        img_max = float(img.max())
+        if 0 <= img_min and img_max <= 1:
+            img = torch.clamp(img, 0, 1)
+        elif 0 <= img_min and img_max <= 255:
+            img = torch.clamp(img, 0, 255) / 255.0
+        else:
+            raise ValueError(
+                "图像像是标准化结果，但没有 norm_mean 和 norm_std："
+                f"min={img_min}，max={img_max}"
+            )
+    img_uint8 = (img * 255).to(torch.uint8)
+    return convert_img_from_tensor_to_numpy_uint8(img_uint8)
+
+
+def crop_cxcywh(
+    img: np.ndarray,
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    box_scale: float,
+) -> np.ndarray:
+    """归一化 cxcywh 外扩 box_scale 后裁切。与图像不相交时抛出 ValueError。
+
+    外扩后的真实框先判断是否相交，再保证裁切至少 1 像素。img 为 (H, W, C)。
+    """
+    height, width = img.shape[:2]
+    true_w = w * width * box_scale
+    true_h = h * height * box_scale
+    abs_cx = cx * width
+    abs_cy = cy * height
+    raw_x1 = abs_cx - true_w / 2.0
+    raw_y1 = abs_cy - true_h / 2.0
+    raw_x2 = abs_cx + true_w / 2.0
+    raw_y2 = abs_cy + true_h / 2.0
+    if raw_x2 <= 0 or raw_y2 <= 0 or raw_x1 >= width or raw_y1 >= height:
+        raise ValueError(
+            f"框与图像不相交：cx={cx}, cy={cy}, w={w}, h={h}，图像 {width}x{height}"
+        )
+    abs_w = max(true_w, 1.0)
+    abs_h = max(true_h, 1.0)
+    x1 = int(np.clip(np.floor(abs_cx - abs_w / 2.0), 0, width - 1))
+    y1 = int(np.clip(np.floor(abs_cy - abs_h / 2.0), 0, height - 1))
+    x2 = int(np.clip(np.ceil(abs_cx + abs_w / 2.0), x1 + 1, width))
+    y2 = int(np.clip(np.ceil(abs_cy + abs_h / 2.0), y1 + 1, height))
+    return img[y1:y2, x1:x2]
+
+
+def max_overlap_cxcywh(cx: float, cy: float, w: float, h: float, boxes: np.ndarray) -> float:
+    """返回候选框与 boxes (N, 4) 的最大重叠。
+
+    重叠是 IoU、交集占候选框的比例、交集占禁区框的比例三者的最大值。
+    """
+    if boxes.size == 0:
+        return 0.0
+    ax1, ay1 = cx - w / 2.0, cy - h / 2.0
+    ax2, ay2 = cx + w / 2.0, cy + h / 2.0
+    bx1 = boxes[:, 0] - boxes[:, 2] / 2.0
+    by1 = boxes[:, 1] - boxes[:, 3] / 2.0
+    bx2 = boxes[:, 0] + boxes[:, 2] / 2.0
+    by2 = boxes[:, 1] + boxes[:, 3] / 2.0
+    ix1 = np.maximum(ax1, bx1)
+    iy1 = np.maximum(ay1, by1)
+    ix2 = np.minimum(ax2, bx2)
+    iy2 = np.minimum(ay2, by2)
+    inter = np.maximum(0.0, ix2 - ix1) * np.maximum(0.0, iy2 - iy1)
+    area_a = max(0.0, (ax2 - ax1) * (ay2 - ay1))
+    area_b = np.maximum(0.0, (bx2 - bx1) * (by2 - by1))
+    iou = inter / (area_a + area_b - inter + 1e-7)
+    cover_candidate = inter / (area_a + 1e-7)
+    cover_zone = inter / (area_b + 1e-7)
+    stacked = np.maximum(np.maximum(iou, cover_candidate), cover_zone)
+    return float(np.max(stacked))
+
+
+def label_positions(img: np.ndarray, lines: int) -> list[tuple[int, int]]:
+    """在图像顶部铺白底，返回每行文字的位置。底的高度不超过图像。"""
+    height, width = img.shape[:2]
+    band = min(height, 20 * lines)
+    if band <= 0 or width <= 0:
+        return []
+    cv2.rectangle(img, (0, 0), (width, band), (255, 255, 255), -1)
+    if lines == 1:
+        baselines = [band - 4]
+    else:
+        baselines = [max(band // 2 - 2, 1), band - 4]
+    return [(5, max(int(baseline), 1)) for baseline in baselines[:lines]]
+
+
+def draw_label_on_numpy(
+    img: np.ndarray,
+    class_name: str | None = "",
+    class_id: int | None = None,
+    class_id_conf: float | None = None,
+    color=(0, 255, 0),
+    pos=(5, 15),
+    font_scale=0.5,
+    font=cv2.FONT_HERSHEY_SIMPLEX,
+) -> np.ndarray:
+    """在 pos 处写一行类别文字。有置信度时当作预测，否则当作真值。"""
+    name = "" if class_name is None else str(class_name)
+    id_text = "---" if class_id is None else f"{int(class_id):03d}"
+    if class_id_conf is not None:
+        text = f"pred   id:{id_text} c:{class_id_conf:.1f} n:{name:<15} "
+    else:
+        text = f"target id:{id_text} n:{name:<15}"
+    cv2.putText(img, text, pos, font, font_scale, color, 1, cv2.LINE_AA)
+    return img
+
+
+def draw_target_and_predict_label_on_numpy(
+    img: np.ndarray,
+    class_name: str | None = None,
+    class_id: int | None = None,
+    class_name_pred: str | None = None,
+    class_id_pred: int | None = None,
+    class_id_conf: float | None = None,
+) -> np.ndarray:
+    """在图像顶部写下真值和预测。类别一致为绿色，不一致为红色。"""
+    color = (0, 255, 0)
+    has_target = class_id is not None
+    has_pred = class_id_pred is not None
+    if has_target and has_pred:
+        if class_id != class_id_pred:
+            color = (0, 0, 255)
+        positions = label_positions(img, lines=2)
+        if len(positions) == 2:
+            draw_label_on_numpy(img, class_name, class_id, color=color, pos=positions[0])
+            draw_label_on_numpy(
+                img,
+                class_name_pred,
+                class_id_pred,
+                class_id_conf,
+                color=color,
+                pos=positions[1],
+            )
+    elif has_target:
+        positions = label_positions(img, lines=1)
+        if positions:
+            draw_label_on_numpy(img, class_name, class_id, color=color, pos=positions[0])
+    elif has_pred:
+        positions = label_positions(img, lines=1)
+        if positions:
+            draw_label_on_numpy(
+                img,
+                class_name_pred,
+                class_id_pred,
+                class_id_conf,
+                color=color,
+                pos=positions[0],
+            )
+    return img

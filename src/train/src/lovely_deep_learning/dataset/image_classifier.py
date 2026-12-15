@@ -8,27 +8,29 @@
 @Desc    :   按框裁剪的图像分类数据集。整张图是 cx、cy 为 0.5 且 w、h 为 1 的框。
 """
 
-import csv
 import logging
 import random
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Union
 
-import cv2
 import numpy as np
 import pandas as pd
 import torch
 from torchvision import tv_tensors
 
-from ..utils.image import (
-    convert_img_from_numpy_to_tensor_uint8,
-    convert_img_from_tensor_to_numpy_uint8,
-    image_file_wh,
-    read_bgr,
-)
+from ..utils import image as image_ops
+from ..utils.image import convert_img_from_numpy_to_tensor_uint8, image_file_wh, read_bgr
 from .base import BaseDataset
 from .batch import collate_net_in_tuple
-from .sample_filter import filter_box_geometry, filter_class_groups, normalized_box_mask
+from .sample_filter import (
+    filter_box_geometry,
+    filter_class_groups,
+    load_map_class_id_to_class_name_from_csv as read_class_name_map,
+    normalize_class_name_map,
+    normalized_box_mask,
+    parse_class_groups as parse_groups,
+    require_merged_samples,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -246,8 +248,8 @@ class ImageClassifierDataset(BaseDataset):
 
         self.norm_mean = None if norm_mean is None else list(norm_mean)
         self.norm_std = None if norm_std is None else list(norm_std)
-        self.class_groups, self.background_id = self.parse_class_groups(class_groups)
-        self._given_class_names = self.normalize_class_name_map(map_class_id_to_class_name)
+        self.class_groups, self.background_id = parse_groups(class_groups)
+        self._given_class_names = normalize_class_name_map(map_class_id_to_class_name)
         self._has_label = (
             "class_id" in self.sample_path_table.columns
             and len(self.sample_path_table) > 0
@@ -275,7 +277,7 @@ class ImageClassifierDataset(BaseDataset):
         img_np = read_bgr(img_path)
         if img_np is None:
             raise FileNotFoundError(f"图像解不开：{img_path}")
-        crop = self.crop_cxcywh(
+        crop = image_ops.crop_cxcywh(
             img_np,
             float(row["cx"]),
             float(row["cy"]),
@@ -302,7 +304,7 @@ class ImageClassifierDataset(BaseDataset):
             raise ValueError(f"框级 CSV 缺少列 {missing}")
         geometry = filter_box_geometry(self.sample_path_table, self.min_side_px)
         if self._has_label and self.class_groups:
-            self.require_merged_samples(geometry.kept, self.class_groups)
+            require_merged_samples(geometry.kept, self.class_groups)
         if len(geometry.kept) == 0:
             raise ValueError("筛选后没有样本。检查 class_groups、min_side_px，以及框是否落在图内")
         self.sample_path_table = geometry.kept
@@ -333,38 +335,8 @@ class ImageClassifierDataset(BaseDataset):
         return collate_fn
 
     def convert_img_from_tensor_to_numpy(self, img: torch.Tensor) -> np.ndarray:
-        """把 (C, H, W) 张量转成 BGR uint8 数组，供可视化。
-
-        配置了 norm_mean 和 norm_std 时先反归一化，不再用最小值和最大值猜测值域。
-        没配置时只接受 [0, 1] 或 [0, 255]。通道数必须和均值方差一致。
-        """
-        img = img.detach().cpu().float()
-        if img.ndim != 3:
-            raise ValueError(f"图像张量须为 (C, H, W)，收到 shape={tuple(img.shape)}")
-        if self.norm_mean is not None and self.norm_std is not None:
-            channels = img.shape[0]
-            if len(self.norm_mean) != channels or len(self.norm_std) != channels:
-                raise ValueError(
-                    "norm_mean、norm_std 的通道数须与图像一致："
-                    f"图像 C={channels}，mean={len(self.norm_mean)}，std={len(self.norm_std)}"
-                )
-            mean = torch.tensor(self.norm_mean, dtype=img.dtype).view(channels, 1, 1)
-            std = torch.tensor(self.norm_std, dtype=img.dtype).view(channels, 1, 1)
-            img = torch.clamp(img * std + mean, 0, 1)
-        else:
-            img_min = float(img.min())
-            img_max = float(img.max())
-            if 0 <= img_min and img_max <= 1:
-                img = torch.clamp(img, 0, 1)
-            elif 0 <= img_min and img_max <= 255:
-                img = torch.clamp(img, 0, 255) / 255.0
-            else:
-                raise ValueError(
-                    "图像像是标准化结果，但没有 norm_mean 和 norm_std："
-                    f"min={img_min}，max={img_max}"
-                )
-        img_uint8 = (img * 255).to(torch.uint8)
-        return convert_img_from_tensor_to_numpy_uint8(img_uint8)
+        """把 (C, H, W) 张量转成 BGR uint8 数组，供可视化。算法在 ``utils.image.tensor_to_bgr``。"""
+        return image_ops.tensor_to_bgr(img, self.norm_mean, self.norm_std)
 
     def draw_target_and_predict_label_on_numpy(
         self,
@@ -376,57 +348,14 @@ class ImageClassifierDataset(BaseDataset):
         class_id_conf: Optional[float] = None,
     ):
         """在图像顶部写下真值和预测。类别一致为绿色，不一致为红色。"""
-        color = (0, 255, 0)
-        has_target = class_id is not None
-        has_pred = class_id_pred is not None
-        if has_target and has_pred:
-            if class_id != class_id_pred:
-                color = (0, 0, 255)
-            positions = self._label_positions(img, lines=2)
-            if len(positions) == 2:
-                img = self.draw_label_on_numpy(
-                    img, class_name, class_id, color=color, pos=positions[0]
-                )
-                img = self.draw_label_on_numpy(
-                    img,
-                    class_name_pred,
-                    class_id_pred,
-                    class_id_conf,
-                    color=color,
-                    pos=positions[1],
-                )
-        elif has_target:
-            positions = self._label_positions(img, lines=1)
-            if positions:
-                img = self.draw_label_on_numpy(
-                    img, class_name, class_id, color=color, pos=positions[0]
-                )
-        elif has_pred:
-            positions = self._label_positions(img, lines=1)
-            if positions:
-                img = self.draw_label_on_numpy(
-                    img,
-                    class_name_pred,
-                    class_id_pred,
-                    class_id_conf,
-                    color=color,
-                    pos=positions[0],
-                )
-        return img
-
-    @staticmethod
-    def _label_positions(img: np.ndarray, lines: int) -> list[tuple[int, int]]:
-        """在图像顶部铺白底，返回每行文字的位置。底的高度不超过图像。"""
-        height, width = img.shape[:2]
-        band = min(height, 20 * lines)
-        if band <= 0 or width <= 0:
-            return []
-        cv2.rectangle(img, (0, 0), (width, band), (255, 255, 255), -1)
-        if lines == 1:
-            baselines = [band - 4]
-        else:
-            baselines = [max(band // 2 - 2, 1), band - 4]
-        return [(5, max(int(baseline), 1)) for baseline in baselines[:lines]]
+        return image_ops.draw_target_and_predict_label_on_numpy(
+            img,
+            class_name,
+            class_id,
+            class_name_pred,
+            class_id_pred,
+            class_id_conf,
+        )
 
     def draw_label_on_numpy(
         self,
@@ -437,195 +366,42 @@ class ImageClassifierDataset(BaseDataset):
         color=(0, 255, 0),
         pos=(5, 15),
         font_scale=0.5,
-        font=cv2.FONT_HERSHEY_SIMPLEX,
+        font=None,
     ):
         """在 pos 处写一行类别文字。有置信度时当作预测，否则当作真值。"""
-        name = "" if class_name is None else str(class_name)
-        id_text = "---" if class_id is None else f"{int(class_id):03d}"
-        if class_id_conf is not None:
-            text = f"pred   id:{id_text} c:{class_id_conf:.1f} n:{name:<15} "
-        else:
-            text = f"target id:{id_text} n:{name:<15}"
-        cv2.putText(img, text, pos, font, font_scale, color, 1, cv2.LINE_AA)
-        return img
+        extra = {} if font is None else {"font": font}
+        return image_ops.draw_label_on_numpy(
+            img,
+            class_name,
+            class_id,
+            class_id_conf,
+            color=color,
+            pos=pos,
+            font_scale=font_scale,
+            **extra,
+        )
 
     @staticmethod
     def load_map_class_id_to_class_name_from_csv(path: Union[str, Path]) -> Dict[int, str]:
         """读取表头为 class_id, class_name 的 CSV，返回 {int: str}。"""
-        p = Path(path).expanduser().resolve()
-        if not p.is_file():
-            raise FileNotFoundError(f"类别映射 CSV 不存在：{p}")
-        with p.open(encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            if not reader.fieldnames:
-                raise ValueError(f"CSV 无表头：{p}")
-            lower = {name.lower(): name for name in reader.fieldnames}
-            if "class_id" not in lower or "class_name" not in lower:
-                raise ValueError(
-                    f"CSV 须包含 class_id、class_name 列（表头不区分大小写）：{p}"
-                )
-            id_col, name_col = lower["class_id"], lower["class_name"]
-            out: Dict[int, str] = {}
-            for row in reader:
-                raw_id = row.get(id_col)
-                if raw_id is None or str(raw_id).strip() == "":
-                    continue
-                cid = int(str(raw_id).strip())
-                name = str(row.get(name_col, "")).strip()
-                if cid in out and out[cid] != name:
-                    raise ValueError(
-                        f"同一 class_id 在映射 CSV 中对应多个 class_name：id={cid} "
-                        f"{out[cid]!r} vs {name!r}（{p}）"
-                    )
-                out[cid] = name
-            return out
-
+        return read_class_name_map(path)
 
     @staticmethod
-    def normalize_class_name_map(class_names: Optional[Dict[Any, str]]) -> Dict[int, str]:
-        """把构造参数收成 {int: str}。None 和空字典都是空映射。"""
-        if not class_names:
-            return {}
-        if not isinstance(class_names, dict):
-            raise TypeError(
-                "map_class_id_to_class_name 须为 dict 或 None，"
-                f"收到 {type(class_names)!r}"
-            )
-        return {int(class_id): str(name) for class_id, name in class_names.items()}
+    def parse_class_groups(class_groups: Optional[Dict[Any, Any]]):
+        """返回 (分组, background 的训练 id)。算法在 ``sample_filter.parse_class_groups``。"""
+        return parse_groups(class_groups)
 
     @staticmethod
-    def parse_class_groups(
-        class_groups: Optional[Dict[Any, Any]],
-    ) -> tuple[Optional[Dict[int, list[int]]], Optional[int]]:
-        """返回 (分组, background 的训练 id)。
-
-        None 或空字典表示全部训练，背景 id 为 None。
-        值为 background 的键没有原始 id。其余值是原始 class_id 列表。
-        分组键和背景 id 合在一起须为 0..max。原始 id 不能重复，组不能为空。
-        只有背景、没有原始 id 列表时，分组是空字典，表示不保留任何 CSV 类别。
-        """
-        if not class_groups:
-            return None, None
-        groups: Dict[int, list[int]] = {}
-        background_id: Optional[int] = None
-        background_name = ImageClassifierDataset.BACKGROUND_NAME
-        for key, members in class_groups.items():
-            group_id = int(key)
-            if isinstance(members, str):
-                if members != background_name:
-                    raise ValueError(
-                        f"class_groups[{group_id}] 的字符串只能是 {background_name}，收到 {members!r}"
-                    )
-                if background_id is not None:
-                    raise ValueError(f"class_groups 里有多个 {background_name}")
-                background_id = group_id
-                continue
-            if isinstance(members, (bytes, bytearray)) or not isinstance(members, Sequence):
-                raise TypeError(
-                    f"class_groups[{group_id}] 须为原始 class_id 列表或 {background_name}，收到 {members!r}"
-                )
-            original_ids = [int(member) for member in members]
-            if not original_ids:
-                raise ValueError(f"class_groups[{group_id}] 为空")
-            if len(original_ids) != len(set(original_ids)):
-                raise ValueError(f"class_groups[{group_id}] 含重复 id: {original_ids}")
-            groups[group_id] = original_ids
-        occupied = set(groups)
-        if background_id is not None:
-            occupied.add(background_id)
-        last = max(occupied)
-        expected = set(range(last + 1))
-        if occupied != expected:
-            detail = f"，背景 id {background_id}" if background_id is not None else ""
-            raise ValueError(
-                f"class_groups 的键须组成连续的 0..{last}，收到 {sorted(groups)}{detail}"
-            )
-        seen: Dict[int, int] = {}
-        for group_id, original_ids in groups.items():
-            for original_id in original_ids:
-                if original_id in seen:
-                    raise ValueError(
-                        f"原始 class_id {original_id} 同时出现在组 {seen[original_id]} 和组 {group_id}"
-                    )
-                seen[original_id] = group_id
-        return groups, background_id
-
-    @staticmethod
-    def names_by_original_id(table) -> Dict[int, str]:
-        """原始 class_id 到 class_name。同一个 id 出现两个名字则报错。"""
-        found: Dict[int, str] = {}
-        for raw_id, raw_name in zip(table["class_id"], table["class_name"]):
-            text = str(raw_id).strip()
-            if text == "":
-                continue
-            original_id = int(text)
-            name = str(raw_name).strip()
-            previous = found.get(original_id)
-            if previous is not None and previous != name:
-                raise ValueError(
-                    f"原始 class_id {original_id} 对应多个 class_name：{previous!r} 与 {name!r}"
-                )
-            found[original_id] = name
-        return found
-
-    @staticmethod
-    def group_names(table, groups: Dict[int, list[int]]) -> Dict[int, str]:
-        """分组训练 id 到用 + 拼起来的原名。
-
-        某个原始 id 在当前表里没有行时写警告日志，名字里跳过它。
-        合并后的训练 id 是否还有样本，由 require_merged_samples 在筛选之后警告。
-        """
-        names = ImageClassifierDataset.names_by_original_id(table)
-        missing = sorted(
-            {
-                original_id
-                for members in groups.values()
-                for original_id in members
-                if original_id not in names
-            }
-        )
-        if missing:
-            logger.warning("class_groups 中的原始 class_id 在 CSV 里不存在: %s", missing)
-        return {
-            group_id: "+".join(
-                names[original_id] for original_id in members if original_id in names
-            )
-            for group_id, members in groups.items()
-        }
-
-    @staticmethod
-    def require_merged_samples(table, groups: Dict[int, list[int]]) -> None:
-        """筛选后没有行的训练 id 只警告。"""
-        if not groups:
-            return
-        present = set()
-        if len(table) and "class_id" in table.columns:
-            for value in table["class_id"]:
-                text = str(value).strip()
-                if text:
-                    present.add(int(text))
-        missing = sorted(group_id for group_id in groups if group_id not in present)
-        if missing:
-            logger.warning("筛选后训练 id %s 没有样本。检查 class_groups", missing)
-
-    @staticmethod
-    def rows_in_groups(table, groups: Dict[int, list[int]], merged: Dict[int, str]):
-        """留下分组成员，并把 class_id、class_name 改成训练 id 和组名。"""
-        if not groups:
-            return table.iloc[0:0].reset_index(drop=True)
-        original_to_group = {
-            original_id: group_id
-            for group_id, members in groups.items()
-            for original_id in members
-        }
-        original_ids = table["class_id"].map(
-            lambda value: int(str(value).strip()) if str(value).strip() else -1
-        )
-        keep = original_ids.isin(original_to_group)
-        filtered = table.loc[keep].copy()
-        filtered["class_id"] = original_ids.loc[keep].map(original_to_group).astype(int)
-        filtered["class_name"] = filtered["class_id"].map(merged)
-        return filtered.reset_index(drop=True)
+    def crop_cxcywh(
+        img: np.ndarray,
+        cx: float,
+        cy: float,
+        w: float,
+        h: float,
+        box_scale: float,
+    ) -> np.ndarray:
+        """归一化 cxcywh 外扩 box_scale 后裁切。算法在 ``utils.image.crop_cxcywh``。"""
+        return image_ops.crop_cxcywh(img, cx, cy, w, h, box_scale)
 
     def _pack_crop(self, img_path, img_shape, crop, class_name, class_id):
         img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))
@@ -670,7 +446,7 @@ class ImageClassifierDataset(BaseDataset):
             if zones is None:
                 overlap = 0.0
             else:
-                overlap = self.max_overlap_cxcywh(cx, cy, scaled_w, scaled_h, zones)
+                overlap = image_ops.max_overlap_cxcywh(cx, cy, scaled_w, scaled_h, zones)
             if overlap < self.background_iou:
                 return img_path, cx, cy, box_w, box_h
         raise RuntimeError(
@@ -770,64 +546,3 @@ class ImageClassifierDataset(BaseDataset):
         self._positive_image_paths = paths
         self._positive_wh = sizes
         self._row_template = templates
-
-    @staticmethod
-    def crop_cxcywh(
-        img: np.ndarray,
-        cx: float,
-        cy: float,
-        w: float,
-        h: float,
-        box_scale: float,
-    ) -> np.ndarray:
-        """归一化 cxcywh 外扩 box_scale 后裁切。与图像不相交时抛出 ValueError。
-
-        外扩后的真实框先判断是否相交，再保证裁切至少 1 像素。img 为 (H, W, C)。
-        """
-        height, width = img.shape[:2]
-        true_w = w * width * box_scale
-        true_h = h * height * box_scale
-        abs_cx = cx * width
-        abs_cy = cy * height
-        raw_x1 = abs_cx - true_w / 2.0
-        raw_y1 = abs_cy - true_h / 2.0
-        raw_x2 = abs_cx + true_w / 2.0
-        raw_y2 = abs_cy + true_h / 2.0
-        if raw_x2 <= 0 or raw_y2 <= 0 or raw_x1 >= width or raw_y1 >= height:
-            raise ValueError(
-                f"框与图像不相交：cx={cx}, cy={cy}, w={w}, h={h}，图像 {width}x{height}"
-            )
-        abs_w = max(true_w, 1.0)
-        abs_h = max(true_h, 1.0)
-        x1 = int(np.clip(np.floor(abs_cx - abs_w / 2.0), 0, width - 1))
-        y1 = int(np.clip(np.floor(abs_cy - abs_h / 2.0), 0, height - 1))
-        x2 = int(np.clip(np.ceil(abs_cx + abs_w / 2.0), x1 + 1, width))
-        y2 = int(np.clip(np.ceil(abs_cy + abs_h / 2.0), y1 + 1, height))
-        return img[y1:y2, x1:x2]
-
-    @staticmethod
-    def max_overlap_cxcywh(cx: float, cy: float, w: float, h: float, boxes: np.ndarray) -> float:
-        """返回候选框与 boxes (N, 4) 的最大重叠。
-
-        重叠是 IoU、交集占候选框的比例、交集占禁区框的比例三者的最大值。
-        """
-        if boxes.size == 0:
-            return 0.0
-        ax1, ay1 = cx - w / 2.0, cy - h / 2.0
-        ax2, ay2 = cx + w / 2.0, cy + h / 2.0
-        bx1 = boxes[:, 0] - boxes[:, 2] / 2.0
-        by1 = boxes[:, 1] - boxes[:, 3] / 2.0
-        bx2 = boxes[:, 0] + boxes[:, 2] / 2.0
-        by2 = boxes[:, 1] + boxes[:, 3] / 2.0
-        ix1 = np.maximum(ax1, bx1)
-        iy1 = np.maximum(ay1, by1)
-        ix2 = np.minimum(ax2, bx2)
-        iy2 = np.minimum(ay2, by2)
-        inter = np.maximum(0.0, ix2 - ix1) * np.maximum(0.0, iy2 - iy1)
-        area_a = max(0.0, (ax2 - ax1) * (ay2 - ay1))
-        area_b = np.maximum(0.0, (bx2 - bx1) * (by2 - by1))
-        iou = inter / (area_a + area_b - inter + 1e-7)
-        cover_candidate = inter / (area_a + 1e-7)
-        cover_zone = inter / (area_b + 1e-7)
-        stacked = np.maximum(np.maximum(iou, cover_candidate), cover_zone)
-        return float(np.max(stacked))
