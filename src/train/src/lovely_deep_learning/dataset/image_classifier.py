@@ -239,11 +239,7 @@ class ImageClassifierDataset(BaseDataset):
         self._n_positive = 0
         _validate_csvs(csv_paths, key_map)
         super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
-        self._has_label = (
-            "class_id" in self.sample_path_table.columns
-            and len(self.sample_path_table) > 0
-            and not self.sample_path_table["class_id"].astype(str).str.strip().eq("").all()
-        )
+        self._has_label = ("class_id" in self.sample_path_table.columns )
 
         self.norm_mean = None if norm_mean is None else list(norm_mean)
         self.norm_std = None if norm_std is None else list(norm_std)
