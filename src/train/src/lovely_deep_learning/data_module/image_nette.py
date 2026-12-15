@@ -1,10 +1,121 @@
+# -*- coding: utf-8 -*-
+"""
+@File    :   image_nette.py
+@Time    :   2026/12/15
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   ImageNette 数据模块。扫描图像并生成带全图框的 CSV。
+"""
+
+import logging
 from pathlib import Path
 from typing import List
 
 import urllib.request
 import tarfile
 import pandas as pd
+from PIL import Image
+
 from .image_classifier import ImageClassifierDataModule
+
+logger = logging.getLogger(__name__)
+
+_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+_LABELED_COLUMNS = (
+    "path_img",
+    "class_name",
+    "class_id",
+    "cx",
+    "cy",
+    "w",
+    "h",
+    "img_w",
+    "img_h",
+)
+_PREDICT_COLUMNS = ("path_img", "cx", "cy", "w", "h", "img_w", "img_h")
+
+
+def _image_wh(path: Path) -> tuple[int, int]:
+    """返回图像的像素宽高。只读文件头。"""
+    with Image.open(path) as image:
+        width, height = image.size
+    if width <= 0 or height <= 0:
+        raise ValueError(f"图像尺寸无效：{path}")
+    return int(width), int(height)
+
+
+def _class_name_to_idx(dataset_dir: Path) -> dict[str, int]:
+    """类别 id 按 train 下文件夹名字典序。"""
+    train_dir = dataset_dir / "train"
+    if not train_dir.is_dir():
+        raise FileNotFoundError(f"ImageNette train 目录不存在：{train_dir}")
+    classes = sorted(path.name for path in train_dir.iterdir() if path.is_dir())
+    return {name: index for index, name in enumerate(classes)}
+
+
+def _split_rows(dataset_dir: Path, split: str, class_to_idx: dict[str, int], *, with_label: bool) -> list[dict]:
+    """扫描一个划分。整张图写成 cx=cy=0.5、w=h=1。"""
+    prefix = dataset_dir.name
+    rows: list[dict] = []
+    for class_name, class_id in class_to_idx.items():
+        folder = dataset_dir / split / class_name
+        if not folder.is_dir():
+            continue
+        for image_path in folder.iterdir():
+            if not image_path.is_file() or image_path.suffix.lower() not in _IMAGE_SUFFIXES:
+                continue
+            width, height = _image_wh(image_path)
+            row = {
+                "path_img": f"{prefix}/{split}/{class_name}/{image_path.name}",
+                "cx": 0.5,
+                "cy": 0.5,
+                "w": 1,
+                "h": 1,
+                "img_w": width,
+                "img_h": height,
+            }
+            if with_label:
+                row["class_name"] = class_name
+                row["class_id"] = class_id
+            rows.append(row)
+    return rows
+
+
+def generate_imagenette_csvs(dataset_dir, *, overwrite: bool = False) -> None:
+    """扫描图像，在 ``dataset_dir`` 的父目录写 train、val、predict CSV。
+
+    ``path_img`` 相对 CSV 所在目录。train 与 val 含类别列，predict 只有路径和框列，图像来自 val。
+    三个 CSV 都在且 ``overwrite`` 为 False 时跳过。
+
+    Args:
+        dataset_dir: 含 ``train/``、``val/`` 的 ImageNette 根目录。
+        overwrite: 为 True 时重新生成已存在的 CSV。
+
+    Raises:
+        FileNotFoundError: ``dataset_dir``、train 或 val 目录不存在。
+        ValueError: 某张图像的宽或高不是正数。
+    """
+    dataset_dir = Path(dataset_dir).expanduser()
+    if not dataset_dir.is_dir():
+        raise FileNotFoundError(f"ImageNette dataset_dir 不存在：{dataset_dir}")
+    output_dir = dataset_dir.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+    csv_paths = [output_dir / name for name in ("train.csv", "val.csv", "predict.csv")]
+    if not overwrite and all(path.is_file() for path in csv_paths):
+        logger.info("ImageNette CSV 已存在，跳过生成：%s", ", ".join(str(path) for path in csv_paths))
+        return
+    class_to_idx = _class_name_to_idx(dataset_dir)
+    if not (dataset_dir / "val").is_dir():
+        raise FileNotFoundError(f"ImageNette val 目录不存在：{dataset_dir / 'val'}")
+    tables = (
+        (_LABELED_COLUMNS, _split_rows(dataset_dir, "train", class_to_idx, with_label=True)),
+        (_LABELED_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=True)),
+        (_PREDICT_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=False)),
+    )
+    for csv_path, (columns, rows) in zip(csv_paths, tables):
+        pd.DataFrame(rows, columns=list(columns)).to_csv(csv_path, index=False)
+        logger.info("已写入 %s，%d 行", csv_path, len(rows))
 
 
 class ImageNetteDataModule(ImageClassifierDataModule):
@@ -15,7 +126,7 @@ class ImageNetteDataModule(ImageClassifierDataModule):
     1. 构造时传入 ``dataset_dir`` 以及各阶段 CSV 路径、``transform_*``、``key_map`` 等（见下方参数）。
     2. ``trainer.fit`` 之前 Lightning 会调用 ``prepare_data``：若 ``dataset_dir`` 不存在则下载并解压，
        然后在 ``dataset_dir.parent`` 下写入 train/val/predict 三个 CSV。类别 id 按 ``train`` 下文件夹名字典序分配。
-       主 CSV 已存在则跳过生成。
+       整张图写成 ``cx=cy=0.5``、``w=h=1``，``img_w`` 与 ``img_h`` 读图像文件。三个 CSV 都在则跳过生成。
     3. ``setup`` 由父类完成，按 CSV 构建 ``ImageClassifierDataset``。
 
     路径约定
@@ -95,15 +206,8 @@ class ImageNetteDataModule(ImageClassifierDataModule):
         )
         self.dataset_dir = Path(dataset_dir)
 
-    @staticmethod
-    def _class_name_to_idx(dataset_dir: Path) -> dict[str, int]:
-        classes = sorted(
-            d.name for d in (dataset_dir / "train").iterdir() if d.is_dir()
-        )
-        return {cls_name: idx for idx, cls_name in enumerate(classes)}
-
     def prepare_data(self):
-        """下载并解压 ImageNette 2-320（若 ``dataset_dir`` 尚不存在），再生成或跳过已存在的 CSV 与映射文件。
+        """下载并解压 ImageNette 2-320（若 ``dataset_dir`` 尚不存在），再生成或跳过已存在的 CSV。
 
         解压目录为 ``dataset_dir`` 的父目录；``self.dataset_dir`` 指向含 ``train``/``val`` 的数据根。
         """
@@ -125,86 +229,4 @@ class ImageNetteDataModule(ImageClassifierDataModule):
         else:
             print("ImageNette dataset already exists, skipping download.")
 
-        # 生成CSV文件
-        self._generate_csv_files(self.dataset_dir)
-
-    def _generate_csv_files(self, dataset_dir: Path):
-        """
-        生成 train.csv、val.csv、predict.csv。类别 id 按 train 文件夹名字典序。
-        Args:
-            dataset_dir: 包含图像数据的目录路径
-        """
-        dataset_dir = Path(dataset_dir)
-        output_dir = dataset_dir.parent  # 修改输出目录路径
-        output_dir.mkdir(exist_ok=True)
-
-        train_csv_path = output_dir / "train.csv"
-        val_csv_path = output_dir / "val.csv"
-        predict_csv_path = output_dir / "predict.csv"
-
-        if (
-            train_csv_path.exists()
-            and val_csv_path.exists()
-            and predict_csv_path.exists()
-        ):
-            print("============================================================================")
-            print("ImageNetteDataModule: CSV files already exist, skipping generation")
-            print(f"  - {train_csv_path}")
-            print(f"  - {val_csv_path}")
-            print(f"  - {predict_csv_path}")
-            print("============================================================================")
-            return
-
-        class_to_idx = self._class_name_to_idx(dataset_dir)
-
-        # 生成训练集CSV
-        train_rows = []
-        for class_name in class_to_idx.keys():
-            class_path = dataset_dir / "train" / class_name
-            if class_path.exists():
-                for img_path in class_path.iterdir():
-                    if img_path.suffix.lower() in ['.jpg', '.jpeg', '.png']:
-                        train_rows.append({
-                            'path_img': f"imagenette2-320/train/{class_name}/{img_path.name}",
-                            'class_name': class_name,
-                            'class_id': class_to_idx[class_name]
-                        })
-        
-        train_df = pd.DataFrame(train_rows, columns=['path_img', 'class_name', 'class_id'])
-        train_df.to_csv(train_csv_path, index=False)
-
-        # 生成验证集CSV
-        val_rows = []
-        for class_name in class_to_idx.keys():
-            class_path = dataset_dir / "val" / class_name
-            if class_path.exists():
-                for img_path in class_path.iterdir():
-                    if img_path.suffix.lower() in ['.jpg', '.jpeg', '.png']:
-                        val_rows.append({
-                            'path_img': f"imagenette2-320/val/{class_name}/{img_path.name}",
-                            'class_name': class_name,
-                            'class_id': class_to_idx[class_name]
-                        })
-
-        val_df = pd.DataFrame(val_rows, columns=['path_img', 'class_name', 'class_id'])
-        val_df.to_csv(val_csv_path, index=False)
-
-        # 生成预测集CSV（通常是从验证集中选择的图像，不含标签信息）
-        predict_rows = []
-        for class_name in class_to_idx.keys():
-            class_path = dataset_dir / "val" / class_name
-            if class_path.exists():
-                for img_path in class_path.iterdir():
-                    if img_path.suffix.lower() in ['.jpg', '.jpeg', '.png']:
-                        predict_rows.append({
-                            'path_img': f"imagenette2-320/val/{class_name}/{img_path.name}"
-                        })
-
-        predict_df = pd.DataFrame(predict_rows, columns=['path_img'])
-        predict_df.to_csv(predict_csv_path, index=False)
-
-        print("============================================================================")
-        print(f"Generated {str(train_csv_path)} with {len(train_df)} entries")
-        print(f"Generated {str(val_csv_path)} with {len(val_df)} entries")
-        print(f"Generated {str(predict_csv_path)} with {len(predict_rows)} entries")
-        print("============================================================================")
+        generate_imagenette_csvs(self.dataset_dir)

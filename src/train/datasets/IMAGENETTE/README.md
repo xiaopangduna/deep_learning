@@ -32,22 +32,29 @@ datasets/IMAGENETTE/
 └── predict.csv
 ```
 
-没有单独的 `test.csv`。实验配置里的 `test_csv_paths` 指向 `val.csv`。`predict.csv` 只有 `path_img`，内容来自验证集图像。
+没有单独的 `test.csv`。实验配置里的 `test_csv_paths` 指向 `val.csv`。`predict.csv` 没有类别列，图像来自验证集。
+
+`add_full_frame_box.py` 与 `ImageNetteDataModule.prepare_data` 共用 `generate_imagenette_csvs`。它扫描 `train/`、`val/` 里的图像，直接写出带框列的 CSV。整张图是 `cx=cy=0.5`、`w=h=1`，`img_w` 和 `img_h` 读图像文件。三个 CSV 都在时跳过，`--overwrite` 重新生成。
+
+```bash
+python datasets/IMAGENETTE/add_full_frame_box.py
+python datasets/IMAGENETTE/add_full_frame_box.py --overwrite
+```
 
 ## CSV
 
 `train.csv` / `val.csv`：
 
 ```text
-path_img,class_name,class_id
-imagenette2-320/train/n01440764/xxx.JPEG,n01440764,0
+path_img,class_name,class_id,cx,cy,w,h,img_w,img_h
+imagenette2-320/train/n01440764/xxx.JPEG,n01440764,0,0.5,0.5,1,1,379,320
 ```
 
 `predict.csv`：
 
 ```text
-path_img
-imagenette2-320/val/n01440764/xxx.JPEG
+path_img,cx,cy,w,h,img_w,img_h
+imagenette2-320/val/n01440764/xxx.JPEG,0.5,0.5,1,1,427,320
 ```
 
 ## YAML
