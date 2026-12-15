@@ -82,25 +82,46 @@ def filter_class_groups(
     return ClassGroupResult(kept, class_map, int(n_excluded))
 
 
+def normalized_box_mask(table: pd.DataFrame) -> pd.Series:
+    """框是有限的归一化 cxcywh：宽高在 (0, 1]，并且和单位图像有交集。
+
+    完全落在图像外面的框为 False。贴着边界、只有一部分在图内的框为 True。
+    ``w`` 或 ``h`` 大于 1 视为没有按归一化坐标填写（例如写成了像素）。
+    """
+    cx = pd.to_numeric(table["cx"], errors="coerce")
+    cy = pd.to_numeric(table["cy"], errors="coerce")
+    width = pd.to_numeric(table["w"], errors="coerce")
+    height = pd.to_numeric(table["h"], errors="coerce")
+    finite = cx.notna() & cy.notna() & width.notna() & height.notna()
+    sized = (width > 0) & (height > 0) & (width <= 1) & (height <= 1)
+    x1 = cx - width / 2.0
+    y1 = cy - height / 2.0
+    x2 = cx + width / 2.0
+    y2 = cy + height / 2.0
+    intersects = (x2 > 0) & (y2 > 0) & (x1 < 1) & (y1 < 1)
+    return finite & sized & intersects
+
+
 def filter_box_geometry(table: pd.DataFrame, min_side_px: float) -> BoxGeometryResult:
-    """丢掉 w 或 h 非正的框，以及短边小于 min_side_px 的框。
+    """丢掉无效框，以及短边小于 min_side_px 的框。
+
+    无效框包括宽高非正、宽高大于 1、坐标不是数字，以及和图像没有交集的框。
 
     Args:
-        table: 含 w、h、img_w、img_h 的框表。
+        table: 含 cx、cy、w、h、img_w、img_h 的框表。
         min_side_px: 短边阈值。0 表示不按短边删行。
 
     Returns:
-        留下的表，以及无效宽高、短边过小的行数。短边只在宽高为正的框上计数。
+        留下的表，以及无效框、短边过小的行数。短边只在有效框上计数。
     """
-    width = table["w"].astype(float)
-    height = table["h"].astype(float)
-    valid_wh = (width > 0) & (height > 0)
+    valid_wh = normalized_box_mask(table)
     invalid_wh = ~valid_wh
     if min_side_px > 0:
-        short_side_px = np.minimum(
-            width * table["img_w"].astype(float),
-            height * table["img_h"].astype(float),
-        )
+        box_w = pd.to_numeric(table["w"], errors="coerce")
+        box_h = pd.to_numeric(table["h"], errors="coerce")
+        img_w = pd.to_numeric(table["img_w"], errors="coerce")
+        img_h = pd.to_numeric(table["img_h"], errors="coerce")
+        short_side_px = np.minimum(box_w * img_w, box_h * img_h)
         short_side = valid_wh & (short_side_px < min_side_px)
     else:
         short_side = pd.Series(False, index=table.index)

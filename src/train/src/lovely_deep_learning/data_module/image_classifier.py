@@ -54,7 +54,7 @@ class ImageClassifierDataModule(BaseDataModule):
         background_ratio
             相对正样本数的背景块比例，只用于训练集。
         background_iou
-            背景块与禁区的 IoU 达到该值则重抽。
+            背景块与禁区的重叠达到该值则重抽。重叠含 IoU 和互相覆盖的比例。
         **kwargs
             交给 ``BaseDataModule.__init__``（各阶段 ``*_csv_paths``、``transform_*``、
             ``batch_size``、``num_workers`` 等）。

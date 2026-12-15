@@ -3,11 +3,12 @@
 
 丢掉的框按互斥顺序计数，三者之和加上保留数等于过滤前行数：
 
-1. ``w`` 或 ``h`` 非正
+1. 无效框：宽高非正、宽高大于 1、坐标不是数字，或框和图像没有交集
 2. 其余里短边 ``min(w*img_w, h*img_h)`` 小于 ``min_side_px``
 3. 其余里类别不在 ``class_groups`` 中。未传分组时这一项为 0
 
-几何量只在保留下来的框上计算。``short_side_before_filter`` 是宽高有效的框在短边阈值之前的分布，用来看 ``min_side_px`` 切掉了多少。建议损失权重为 ``n / (k * n_c)``，``k`` 是有样本的类别数，均值为 1。
+几何量只在保留下来的框上计算。``short_side_before_filter`` 是有效框在短边阈值之前的分布，
+用来看 ``min_side_px`` 切掉了多少。建议损失权重为 ``n / (k * n_c)``，``k`` 是有样本的类别数，均值为 1。
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from typing import Any, Optional, Sequence
 
 import numpy as np
 import pandas as pd
+
+from .sample_filter import normalized_box_mask
 
 SHORT_SIDE_BINS = (
     ("lt_16", "16 以下", None, 16.0),
@@ -63,15 +66,14 @@ def box_keep_masks(
 
     ``class_groups is None`` 时不按类别丢掉框。空字典表示没有要保留的原始 id。
     """
-    width = table["w"].astype(float)
-    height = table["h"].astype(float)
-    valid_wh = (width > 0) & (height > 0)
+    valid_wh = normalized_box_mask(table)
     invalid_wh = ~valid_wh
     if min_side_px > 0:
-        short_side_px = np.minimum(
-            width * table["img_w"].astype(float),
-            height * table["img_h"].astype(float),
-        )
+        box_w = pd.to_numeric(table["w"], errors="coerce")
+        box_h = pd.to_numeric(table["h"], errors="coerce")
+        img_w = pd.to_numeric(table["img_w"], errors="coerce")
+        img_h = pd.to_numeric(table["img_h"], errors="coerce")
+        short_side_px = np.minimum(box_w * img_w, box_h * img_h)
         short_side = valid_wh & (short_side_px < min_side_px)
     else:
         short_side = pd.Series(False, index=table.index)
@@ -119,13 +121,13 @@ def _short_side_bins(
 
 
 def short_side_px(table: pd.DataFrame) -> np.ndarray:
-    """宽高都为正的框的短边像素。``min(w*img_w, h*img_h)``，与过滤用的是同一个量。"""
-    width = table["w"].astype(float).to_numpy()
-    height = table["h"].astype(float).to_numpy()
-    valid = (width > 0) & (height > 0)
+    """有效框的短边像素。``min(w*img_w, h*img_h)``，有效框与过滤用的是同一套判断。"""
+    valid = normalized_box_mask(table).to_numpy()
+    width = pd.to_numeric(table["w"], errors="coerce").to_numpy()
+    height = pd.to_numeric(table["h"], errors="coerce").to_numpy()
     short = np.minimum(
-        width * table["img_w"].astype(float).to_numpy(),
-        height * table["img_h"].astype(float).to_numpy(),
+        width * pd.to_numeric(table["img_w"], errors="coerce").to_numpy(),
+        height * pd.to_numeric(table["img_h"], errors="coerce").to_numpy(),
     )
     return short[valid]
 
@@ -364,7 +366,7 @@ def _filter_lines(split: dict[str, Any]) -> list[str]:
     ratio = 0.0 if n_raw == 0 else n_kept / n_raw
     lines = [
         (
-            f"过滤前 {n_raw}  无效宽高 {dropped['invalid_wh']}  "
+            f"过滤前 {n_raw}  无效框 {dropped['invalid_wh']}  "
             f"短边<{_fmt_num(split['min_side_px'])} {dropped['short_side']}  "
             f"类别 {dropped['class_excluded']}  留下 {n_kept} ({ratio:.1%})"
         )
