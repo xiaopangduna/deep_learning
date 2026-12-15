@@ -166,11 +166,6 @@ def test_class_groups_warn_when_a_member_is_absent(tmp_path):
         )
     assert dataset.map_class_id_to_class_name == {0: "head-age_0", 1: "head-age_2"}
     assert set(dataset.sample_path_table["class_id"].astype(int)) == {0, 1}
-    members = dataset.distribution["classes"][0]["members"]
-    assert members == [
-        {"class_id": 0, "class_name": "head-age_0", "count": 1},
-        {"class_id": 1, "class_name": "", "count": 0},
-    ]
 
 
 def test_class_groups_reject_a_merged_id_with_no_rows(tmp_path):
@@ -257,7 +252,7 @@ def test_background_ratio_extends_only_the_training_length(tmp_path):
     )
     assert len(quiet) == 1
     assert quiet.map_class_id_to_class_name[1] == "background"
-    assert all(row["class_name"] != "background" for row in quiet.distribution["classes"])
+    assert set(quiet.sample_path_table["class_name"]) == {"person"}
 
     dataset = ImageClassifierFromDetectBoxDataset(
         [csv_path],
@@ -303,14 +298,13 @@ def test_background_requires_the_name_and_rejects_a_covered_image(tmp_path):
     cv2.imwrite(str(img_path), np.zeros((64, 64, 3), dtype=np.uint8))
     covered = tmp_path / "covered.csv"
     _write_box_csv(covered, [_box_row(img_path, "person", 0, 0.5, 0.5, 1.0, 1.0)])
-    covered_dataset = ImageClassifierFromDetectBoxDataset(
-        [covered],
-        class_groups={0: [0], 1: "background"},
-        min_side_px=1,
-        background_ratio=1.0,
-    )
     with pytest.raises(RuntimeError, match="禁区"):
-        covered_dataset[1]
+        ImageClassifierFromDetectBoxDataset(
+            [covered],
+            class_groups={0: [0], 1: "background"},
+            min_side_px=1,
+            background_ratio=1.0,
+        )
 
 
 def test_class_groups_keep_background_id_outside_the_groups(tmp_path):
@@ -325,7 +319,11 @@ def test_class_groups_keep_background_id_outside_the_groups(tmp_path):
     assert dataset.map_class_id_to_class_name[0] == "background"
     assert 0 not in dataset.class_groups
     assert len(dataset) == 8
-    assert all(row["class_name"] != "background" for row in dataset.distribution["classes"])
+    assert set(dataset.sample_path_table.iloc[:4]["class_name"]) <= {
+        "head-age_0+head-age_1+head-age_3",
+        "head-age_2",
+    }
+    assert (dataset.sample_path_table.iloc[4:]["class_name"] == "background").all()
     with pytest.raises(ValueError, match="连续"):
         ImageClassifierFromDetectBoxDataset(
             [csv_path],

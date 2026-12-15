@@ -1,0 +1,34 @@
+---
+description: Python 文件头、Google 文档和 logger
+globs: "**/*.py"
+alwaysApply: false
+---
+
+# Python 文档风格
+
+## 文件头
+
+```python
+# -*- coding: utf-8 -*-
+"""
+@File    :   example.py
+@Time    :   2026/12/15
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   一句话说明这个文件做什么。
+"""
+```
+
+已有文件只补缺失的头，不改作者和邮箱。
+
+## 文档
+
+用 Google 风格：先一句话，再写 `Args`、`Returns`、`Raises`。可补充 `Notes`。
+
+## 日志
+
+日志只用 `logger = logging.getLogger(__name__)`。不用 `print` 或 `warnings.warn` 代替日志。
+
+## 测试
+禁止配套修改测试

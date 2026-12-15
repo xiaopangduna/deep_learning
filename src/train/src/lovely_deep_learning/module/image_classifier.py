@@ -2,6 +2,14 @@ from .base import BaseModule
 
 
 class ImageClassifierModule(BaseModule):
+    def on_train_epoch_start(self) -> None:
+        """每个 epoch 取 batch 前替换训练集表尾的背景行。"""
+        datamodule = getattr(self.trainer, "datamodule", None)
+        dataset = None if datamodule is None else getattr(datamodule, "train_dataset", None)
+        refresh = getattr(dataset, "refresh_background", None)
+        if callable(refresh):
+            refresh()
+
     def on_fit_start(self):
         self.model.train()
         return

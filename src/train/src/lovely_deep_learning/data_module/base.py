@@ -90,7 +90,7 @@ class BaseDataModule(pl.LightningDataModule):
         }
         if self.num_workers > 0:
             kwargs["prefetch_factor"] = 4
-            kwargs["persistent_workers"] = True
+            kwargs["persistent_workers"] = False
         return kwargs
 
     def train_dataloader(self):

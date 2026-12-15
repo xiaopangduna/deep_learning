@@ -1,6 +1,9 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import random
+
+import cv2
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,9 +12,12 @@ from lovely_deep_learning.data_module.image_classifier import ImageClassifierFro
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierFromDetectBoxDataset
 from lovely_deep_learning.dataset.box_crop_distribution import (
     _short_side_bins,
+    assemble_distribution,
+    box_keep_masks,
     format_distribution_report,
     training_class_rows,
 )
+from lovely_deep_learning.module.image_classifier import ImageClassifierModule
 
 PERSON_CAR = {0: [0], 1: [2]}
 
@@ -50,6 +56,22 @@ def _train_rows():
 def test_distribution_funnel_is_exclusive_and_geometry_matches(tmp_path, capsys):
     csv_path = tmp_path / "train.csv"
     _write(csv_path, _train_rows())
+    table = pd.read_csv(csv_path).rename(columns={"path_img": "img_path"})
+    masks = box_keep_masks(table, min_side_px=16, has_label=True, class_groups=PERSON_CAR)
+    kept = table.loc[masks["keep"]].reset_index(drop=True).copy()
+    kept["class_id"] = kept["class_id"].map({0: 0, 2: 1})
+    kept["class_name"] = kept["class_id"].map({0: "person", 1: "car"})
+    report = assemble_distribution(
+        n_raw=len(table),
+        masks=masks,
+        kept=kept,
+        raw=table,
+        box_scale=1.2,
+        min_side_px=16,
+        class_map={0: "person", 1: "car"},
+        member_counts=None,
+        has_label=True,
+    )
     dataset = ImageClassifierFromDetectBoxDataset(
         [csv_path],
         class_groups=PERSON_CAR,
@@ -57,7 +79,7 @@ def test_distribution_funnel_is_exclusive_and_geometry_matches(tmp_path, capsys)
         box_scale=1.2,
     )
     assert "map_class_id_to_class_name 为空" not in capsys.readouterr().out
-    report = dataset.distribution
+    assert len(dataset) == 3
     assert report["n_raw"] == 8
     assert report["dropped"] == {"invalid_wh": 2, "short_side": 2, "class_excluded": 1}
     assert report["n_kept"] == 3
@@ -164,27 +186,26 @@ def test_class_groups_report_member_counts(tmp_path):
         class_groups={0: [0, 1, 3], 1: [2]},
         min_side_px=16,
     )
-    report = dataset.distribution
-    assert report["dropped"]["class_excluded"] == 1
-    assert report["n_kept"] == 4
-    by_id = {item["class_id"]: item for item in report["classes"]}
-    assert by_id[0]["count"] == 3
-    assert by_id[0]["weight"] == pytest.approx(4 / 6)
-    assert [(item["class_id"], item["count"]) for item in by_id[0]["members"]] == [
-        (0, 1),
-        (1, 1),
-        (3, 1),
-    ]
-    assert by_id[1]["members"] == [
-        {"class_id": 2, "class_name": "head-age_2", "count": 1}
-    ]
+    assert len(dataset) == 4
+    assert dataset.map_class_id_to_class_name[0] == "head-age_0+head-age_1+head-age_3"
+    assert dataset.map_class_id_to_class_name[1] == "head-age_2"
     text = format_distribution_report(
         {
             "splits": [
                 {
                     "title": "训练集",
                     "csv_paths": [str(csv_path)],
-                    "classes": training_class_rows(report["classes"]),
+                    "classes": training_class_rows(
+                        [
+                            {
+                                "class_id": 0,
+                                "class_name": "head-age_0+head-age_1+head-age_3",
+                                "count": 3,
+                                "ratio": 0.75,
+                            },
+                            {"class_id": 1, "class_name": "head-age_2", "count": 1, "ratio": 0.25},
+                        ]
+                    ),
                 }
             ]
         }
@@ -230,22 +251,64 @@ def test_fit_prints_train_and_val_class_tables(tmp_path, capsys):
     module.trainer = SimpleNamespace(is_global_zero=True, log_dir=str(log_dir))
     module.setup("fit")
     assert module.test_dataset is None
+    assert len(module.train_dataset) == 3
+    assert len(module.val_dataset) == 2
     text = capsys.readouterr().out
-    assert "训练集" in text
-    assert "验证集" in text
-    assert "测试集" not in text
-    assert "过滤前 8  无效宽高 2  短边<16 2  类别 1  留下 3 (37.5%)" in text
-    assert "过滤前 2  无效宽高 0  短边<16 0  类别 0  留下 2 (100.0%)" in text
-    assert "短边  n=6" in text
-    assert "p50=20" in text
-    assert "<16 2" in text and "16-32 2" in text
-    assert "weight" not in text
-    assert "person" in text and "car" in text
-    assert "====" in text and "----" in text
-    saved = (log_dir / "data_distribution.txt").read_text(encoding="utf-8")
-    assert not (log_dir / "data_distribution.json").exists()
-    assert saved == text.split("数据分布已写入", 1)[0]
-    train_block = saved.split("验证集", 1)[0]
-    assert "person" in train_block and "0.333" in train_block
-    assert "car" in train_block and "0.667" in train_block
-    assert "数据分布已写入" in text
+    assert "过滤前" not in text
+    assert not (log_dir / "data_distribution.txt").exists()
+
+
+def test_background_rows_stay_fixed_until_refresh(tmp_path):
+    img_path = tmp_path / "a.jpg"
+    cv2.imwrite(str(img_path), np.zeros((64, 64, 3), dtype=np.uint8))
+    csv_path = tmp_path / "boxes.csv"
+    pd.DataFrame(
+        [
+            {
+                "path_img": str(img_path),
+                "class_name": "person",
+                "class_id": 0,
+                "cx": 0.2,
+                "cy": 0.2,
+                "w": 0.2,
+                "h": 0.2,
+                "img_w": 64,
+                "img_h": 64,
+            },
+            {
+                "path_img": str(img_path),
+                "class_name": "dog",
+                "class_id": 2,
+                "cx": 0.8,
+                "cy": 0.8,
+                "w": 0.15,
+                "h": 0.15,
+                "img_w": 64,
+                "img_h": 64,
+            },
+        ]
+    ).to_csv(csv_path, index=False)
+    random.seed(0)
+    dataset = ImageClassifierFromDetectBoxDataset(
+        [csv_path],
+        class_groups={0: [0], 1: "background"},
+        min_side_px=1,
+        background_ratio=1.0,
+        background_iou=0.3,
+    )
+    assert len(dataset) == 2
+    assert dataset._exclusion_boxes[str(img_path)].shape[0] == 2
+    assert dataset.sample_path_table.iloc[0]["class_name"] == "person"
+    assert dataset.sample_path_table.iloc[1]["class_name"] == "background"
+    first = dataset[1][0]["img_tv_transformed"]
+    second = dataset[1][0]["img_tv_transformed"]
+    assert bool((first == second).all())
+    before = tuple(dataset.sample_path_table.iloc[1][["cx", "cy", "w", "h"]])
+    random.seed(1)
+    ImageClassifierModule.on_train_epoch_start(
+        SimpleNamespace(trainer=SimpleNamespace(datamodule=SimpleNamespace(train_dataset=dataset)))
+    )
+    after = tuple(dataset.sample_path_table.iloc[1][["cx", "cy", "w", "h"]])
+    assert len(dataset) == 2
+    assert dataset.sample_path_table.iloc[0]["class_name"] == "person"
+    assert after != before

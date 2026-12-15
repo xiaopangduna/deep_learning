@@ -36,7 +36,7 @@ def test_BaseDataModule_init():
     assert isinstance(data_module.test_dataloader().sampler, SequentialSampler)
     data_module.num_workers = 2
     kw = data_module._dataloader_kwargs(shuffle=True)
-    assert kw["persistent_workers"] is True
+    assert kw["persistent_workers"] is False
     assert kw["prefetch_factor"] == 4
     assert data_module.test_dataloader() is not None
     assert data_module.predict_dataloader() is not None

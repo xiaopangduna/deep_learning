@@ -1,10 +1,8 @@
-from pathlib import Path
 from typing import Optional
 
 from torch.utils.data import DataLoader
 
 from .base import BaseDataModule
-from ..dataset.box_crop_distribution import format_distribution_report, training_class_rows
 from ..dataset.image_classifier import ImageClassifierDataset, ImageClassifierFromDetectBoxDataset
 
 
@@ -137,9 +135,7 @@ class ImageClassifierFromDetectBoxDataModule(ImageClassifierDataModule):
     ``prepare_data`` 不生成 CSV，先运行 ``scripts/yolo_to_box_crop_csv.py``。
     ``class_groups`` 与整图分类相同，决定训练 id。值为 ``background`` 的项没有 CSV 行。
     ``background_ratio`` 只加在训练集上；验证、测试和预测为 0。
-
-    ``fit`` 时为训练集和验证集各打一张表：先是过滤漏斗和过滤前短边分布，再是筛完并完成类融合之后的类别。写入
-    ``trainer.log_dir/data_distribution.txt``。短边丢得太多时，看这张表再改 ``min_side_px``。
+    训练模块在每个 epoch 开始取 batch 之前调用训练集的 ``refresh_background``。
     """
 
     def __init__(
@@ -172,47 +168,3 @@ class ImageClassifierFromDetectBoxDataModule(ImageClassifierDataModule):
             background_iou=self.background_iou,
             map_class_id_to_class_name=map_class_id_to_class_name,
         )
-
-    def setup(self, stage=None):
-        super().setup(stage)
-        if stage == "fit" or stage is None:
-            self._report_fit_distribution()
-
-    def _report_fit_distribution(self) -> None:
-        named = (
-            ("train", "训练集", self.train_csv_paths, self.train_dataset),
-            ("val", "验证集", self.val_csv_paths, self.val_dataset),
-        )
-        splits = []
-        for split, title, csv_paths, dataset in named:
-            distribution = dataset.distribution
-            record = {
-                "split": split,
-                "title": title,
-                "csv_paths": [str(path) for path in csv_paths],
-                "classes": training_class_rows(distribution["classes"]),
-                "min_side_px": distribution["min_side_px"],
-                "n_raw": distribution["n_raw"],
-                "n_kept": distribution["n_kept"],
-                "dropped": distribution["dropped"],
-                "short_side_before_filter": distribution["short_side_before_filter"],
-            }
-            warnings = distribution["mapping"]["warnings"]
-            if warnings:
-                record["warnings"] = warnings
-            splits.append(record)
-        payload = {"splits": splits}
-        self.data_distribution = payload
-        text = format_distribution_report(payload)
-        trainer = self.trainer
-        log_dir = None if trainer is None else trainer.log_dir
-        if trainer is not None and not getattr(trainer, "is_global_zero", True):
-            return
-        print(text)
-        if trainer is None or not log_dir:
-            return
-        out_dir = Path(log_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        path = out_dir / "data_distribution.txt"
-        path.write_text(text + "\n", encoding="utf-8")
-        print(f"数据分布已写入 {path}")
