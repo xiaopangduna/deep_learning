@@ -11,8 +11,26 @@ PATH_CSV = ["tests/test_data/dataset/test_image_classifier_train.csv"]
 PATH_CSV_WITHOUT_LABEL = [
     "tests/test_data/dataset/test_image_classifier_predict.csv"]
 
-KEY_MAP = {"img_path": "path_img",
-           "class_name": "class_name", "class_id": "class_id"}
+KEY_MAP = {
+    "img_path": "path_img",
+    "class_name": "class_name",
+    "class_id": "class_id",
+    "cx": "cx",
+    "cy": "cy",
+    "w": "w",
+    "h": "h",
+    "img_w": "img_w",
+    "img_h": "img_h",
+}
+PREDICT_KEY_MAP = {
+    "img_path": "path_img",
+    "cx": "cx",
+    "cy": "cy",
+    "w": "w",
+    "h": "h",
+    "img_w": "img_w",
+    "img_h": "img_h",
+}
 
 MAP_CLASS_ID_TO_CLASS_NAME = {
     0: "n01440764",
@@ -37,7 +55,7 @@ def test_ImageClassifierDataset_init():
 def test_ImageClassifierDataset_init_without_label():
     path_csv = PATH_CSV_WITHOUT_LABEL
     dataset = ImageClassifierDataset(
-        path_csv, {"img_path": "path_img"}, None, None, None)
+        path_csv, PREDICT_KEY_MAP, None, None, None)
     assert "img_path" in dataset.sample_path_table.columns
     assert "class_name" not in dataset.sample_path_table.columns
     assert "class_id" not in dataset.sample_path_table.columns
@@ -47,7 +65,7 @@ def test_ImageClassifierDataset_init_without_label():
 def test_unlabeled_rows_keep_the_passed_class_names():
     dataset = ImageClassifierDataset(
         PATH_CSV_WITHOUT_LABEL,
-        key_map={"img_path": "path_img"},
+        key_map=PREDICT_KEY_MAP,
         map_class_id_to_class_name=MAP_CLASS_ID_TO_CLASS_NAME,
     )
     assert dataset.map_class_id_to_class_name == MAP_CLASS_ID_TO_CLASS_NAME
@@ -57,6 +75,7 @@ def test_unlabeled_rows_keep_the_passed_class_names():
 def test_labeled_rows_ignore_the_passed_class_names():
     dataset = ImageClassifierDataset(
         PATH_CSV,
+        KEY_MAP,
         map_class_id_to_class_name={0: "wrong", 1: "also-wrong"},
     )
     assert dataset.map_class_id_to_class_name == MAP_CLASS_ID_TO_CLASS_NAME
@@ -82,7 +101,7 @@ def test_ImageClassifierDataset_getitem_with_transform_without_label():
     transforms = v2.Compose(
         [v2.Resize(size=(224, 224)), v2.ToDtype(dtype=torch.float32, scale=True)])
     dataset = ImageClassifierDataset(
-        path_csv, {"img_path": "path_img"}, transforms, None, None)
+        path_csv, PREDICT_KEY_MAP, transforms, None, None)
     net_in, net_out = dataset[0]
 
     assert net_in["img_tv_transformed"].shape == (3, 224, 224)
@@ -121,24 +140,27 @@ def test_ImageClassifierDataset_draw_target_and_predict_label_on_numpy():
 def test_class_groups_warn_when_a_member_is_absent(tmp_path):
     csv_path = tmp_path / "images.csv"
     csv_path.write_text(
-        "path_img,class_name,class_id\n"
-        "a.jpg,cat,0\n"
-        "b.jpg,dog,2\n",
+        "path_img,class_name,class_id,cx,cy,w,h,img_w,img_h\n"
+        "a.jpg,cat,0,0.5,0.5,1,1,224,224\n"
+        "b.jpg,dog,2,0.5,0.5,1,1,224,224\n",
         encoding="utf-8",
     )
     with pytest.warns(UserWarning, match=r"不存在: \[1\]"):
-        dataset = ImageClassifierDataset([csv_path], class_groups={0: [0, 1], 1: [2]})
+        dataset = ImageClassifierDataset([csv_path], KEY_MAP, class_groups={0: [0, 1], 1: [2]})
     assert len(dataset) == 2
     assert dataset.map_class_id_to_class_name == {0: "cat", 1: "dog"}
 
 
-def test_class_groups_merge_rows_and_reject_background():
-    dataset = ImageClassifierDataset(PATH_CSV, class_groups={0: [0, 1]})
+def test_class_groups_merge_rows_and_keep_background_id():
+    dataset = ImageClassifierDataset(PATH_CSV, KEY_MAP, class_groups={0: [0, 1]})
     assert len(dataset) == 2
     assert set(dataset.sample_path_table["class_name"]) == {"n01440764+n02102040"}
     assert dataset.map_class_id_to_class_name == {0: "n01440764+n02102040"}
-    with pytest.raises(ValueError, match="整图分类"):
-        ImageClassifierDataset(PATH_CSV, class_groups={0: [0], 1: "background"})
+    background = ImageClassifierDataset(PATH_CSV, KEY_MAP, class_groups={0: [0], 1: "background"})
+    assert background.background_id == 1
+    assert background.map_class_id_to_class_name[1] == "background"
+    assert len(background) == 1
+    assert set(background.sample_path_table["class_name"]) == {"n01440764"}
 
 
 def test_load_map_class_id_to_class_name_from_csv():

@@ -47,10 +47,7 @@ from lightning.pytorch.cli import instantiate_class
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from lovely_deep_learning.dataset.image_classifier import (
-    ImageClassifierDataset,
-    ImageClassifierFromDetectBoxDataset,
-)
+from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
 
 ROOT = Path(__file__).resolve().parents[1]
 EYE_TAG_PREFIX = "eye_open_"
@@ -425,9 +422,9 @@ def build_predict_dataset(cfg: dict[str, Any], csv_path: Path):
     transform_spec = init_args.get("transform_val")
     if transform_spec is None:
         raise ValueError("config data.init_args.transform_val is required")
-    return ImageClassifierFromDetectBoxDataset(
+    return ImageClassifierDataset(
         csv_paths=[csv_path],
-        key_map=dict(ImageClassifierFromDetectBoxDataset.PREDICT_KEY_MAP),
+        key_map=dict(ImageClassifierDataset.PREDICT_KEY_MAP),
         transform=instantiate_nested(transform_spec),
         norm_mean=init_args.get("norm_mean"),
         norm_std=init_args.get("norm_std"),

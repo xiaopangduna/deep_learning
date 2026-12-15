@@ -18,7 +18,7 @@ from torchvision import tv_tensors
 from .base import BaseDataset
 from .batch import collate_net_in_tuple
 from .box_crop_distribution import box_keep_masks
-from .image_classifier import ImageClassifierDataset, ImageClassifierFromDetectBoxDataset
+from .image_classifier import ImageClassifierDataset
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8, read_img
 
 
@@ -133,7 +133,7 @@ class AttributeFromDetectBoxDataset(BaseDataset):
         row = self.sample_path_table.iloc[index]
         img_path = str(row["img_path"])
         img_np, img_shape = read_img(img_path, None)
-        crop = ImageClassifierFromDetectBoxDataset.crop_cxcywh(
+        crop = ImageClassifierDataset.crop_cxcywh(
             img_np,
             float(row["cx"]),
             float(row["cy"]),

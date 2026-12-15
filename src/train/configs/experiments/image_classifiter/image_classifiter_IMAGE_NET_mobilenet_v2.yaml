@@ -62,7 +62,8 @@ data:
     val_csv_paths: [datasets/IMAGENET/imagenet/val.csv]
     test_csv_paths: [datasets/IMAGENET/imagenet/val.csv]     # test 没有标签，只能预测
     predict_csv_paths: [datasets/IMAGENET/imagenet/val.csv]
-    key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id"}
+    key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
+    min_side_px: 0
 
     norm_mean : [0.485, 0.456, 0.406]
     norm_std : [0.229, 0.224, 0.225]  

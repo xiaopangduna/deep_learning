@@ -11,7 +11,7 @@
 划分取 ``images`` 与 ``labels`` 都存在的子目录，各写成 ``<data-root>/<split>.csv``。
 只在一侧出现的子目录直接报错。空标签（负样本图）不写行。
 ``path_img`` 相对数据根目录；符号链接先解析到真实文件。
-类别、无效框、短边过滤在 ``ImageClassifierFromDetectBoxDataset`` 初始化时完成。
+类别、无效框、短边过滤在 ``ImageClassifierDataset`` 初始化时完成。
 
 示例::
 

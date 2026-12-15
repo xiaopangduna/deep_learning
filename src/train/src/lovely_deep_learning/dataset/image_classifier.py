@@ -5,7 +5,7 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   整图分类与按检测框裁剪的分类数据集。
+@Desc    :   按框裁剪的图像分类数据集。整张图是 cx、cy 为 0.5 且 w、h 为 1 的框。
 """
 
 import csv
@@ -31,13 +31,14 @@ from ..utils.image import (
 
 
 class ImageClassifierDataset(BaseDataset):
-    """整图分类数据集。一行一张图，返回 (net_in, net_out)。
+    """一行一个框，返回 (net_in, net_out)。整张图写成 cx=cy=0.5、w=h=1。
 
-    net_in 含 img_path、img_shape、img_tv_transformed。
-    表中存在非空 class_id 时，net_out 含 class_id 与 class_name；否则 net_out 为空字典。
+    先按 class_groups 改写类别，再丢掉宽高非正或短边过小的框。background_ratio 大于 0 时，
+    背景行追加在正样本后面。__getitem__ 按该行的框裁图。
 
     Methods:
-        __getitem__: 读入该行图像，返回 (net_in, net_out)。
+        __getitem__: 按该行的框裁图，返回 (net_in, net_out)。
+        refresh_background: 替换表尾的背景行，正样本行保持不变。
         get_collate_fn_for_dataloader: 把一批 class_id 收成张量。
 
     Attributes:
@@ -46,52 +47,100 @@ class ImageClassifierDataset(BaseDataset):
         map_class_id_to_class_name: 绘图用的训练 id 到名称，不参与筛样本。
             有类别列时按筛选结果生成，构造参数里的映射被忽略。没有类别列时使用构造参数。
         class_groups: None 表示不按类别筛选。否则键是训练 id，值是要合并进来的原始 class_id。
-        background_id: class_groups 里值为 background 的训练 id。整图分类不允许声明它。
+        background_id: class_groups 里值为 background 的训练 id。
+        box_scale: 裁剪前按中心外扩的倍数，默认 1.2。缩放交给外部 transform。
+        min_side_px: 短边小于该像素的框丢掉。0 表示不按短边筛选。
+        background_ratio: 相对正样本数的背景块比例。0 表示不追加。验证、测试、预测保持 0。
+        background_iou: 背景块外扩后与禁区框的 IoU 达到该值则重抽。范围 [0, 1]。
+        kept_image_paths: 保留的正样本框所属图像。
         _has_label: 表中有 class_id 列，且至少一行非空。
 
     Note:
-        key_map 的每个值都必须是 CSV 表头。None 使用 DEFAULT_KEY_MAP，{} 表示不重命名。
-        预测表没有标签列时，传入只含图像路径的 key_map。
+        key_map 必须传入。映射后的表要有 img_path、cx、cy、w、h、img_w、img_h。
+        带标签的表使用 DEFAULT_KEY_MAP，预测表使用 PREDICT_KEY_MAP。
         不传 class_groups 时，CSV 里出现的 class_id 全部保留。
         分组里某个原始 id 在当前 CSV 中没有行时发出 UserWarning。合并后的训练 id 在筛选后须至少有一行。
+        background_ratio 大于 0 时，追加 round(正样本数 * background_ratio) 个背景行，
+        且 class_groups 里必须有 background。禁区使用类别过滤前、宽高为正的全部框。
     """
 
     DEFAULT_KEY_MAP = {
         "img_path": "path_img",
         "class_name": "class_name",
         "class_id": "class_id",
+        "cx": "cx",
+        "cy": "cy",
+        "w": "w",
+        "h": "h",
+        "img_w": "img_w",
+        "img_h": "img_h",
+    }
+    PREDICT_KEY_MAP = {
+        "img_path": "path_img",
+        "cx": "cx",
+        "cy": "cy",
+        "w": "w",
+        "h": "h",
+        "img_w": "img_w",
+        "img_h": "img_h",
     }
     _IMAGENET_MEAN = (0.485, 0.456, 0.406)
     _IMAGENET_STD = (0.229, 0.224, 0.225)
     BACKGROUND_NAME = "background"
+    _BACKGROUND_ATTEMPTS = 32
 
     def __init__(
         self,
         csv_paths: Sequence[Union[str, Path]],
-        key_map: Optional[Dict[str, str]] = None,
+        key_map: Dict[str, str],
         transform: Optional[Callable] = None,
         norm_mean: Optional[Sequence[float]] = _IMAGENET_MEAN,
         norm_std: Optional[Sequence[float]] = _IMAGENET_STD,
+        box_scale: float = 1.2,
+        min_side_px: float = 16.0,
         class_groups: Optional[Dict[Any, Any]] = None,
+        background_ratio: float = 0.0,
+        background_iou: float = 0.3,
         map_class_id_to_class_name: Optional[Dict[Any, str]] = None,
     ):
-        """读入 CSV，并按 class_groups 筛选整图样本。
+        """读入框表，筛选后再按比例准备背景块。
 
         Args:
             csv_paths: 至少一张已存在的 CSV。约定同 BaseDataset。
-            key_map: 键是读入后的列名，值是 CSV 表头。None 复制 DEFAULT_KEY_MAP：
-                path_img 映成 img_path，class_name 与 class_id 列名不变。{} 表示不重命名。
-            transform: 作用于 tv_tensors.Image 的变换。None 表示不变换。
+            key_map: 键是读入后的列名，值是 CSV 表头。必须传入，且能映出框列。
+            transform: 作用于裁剪后图像的变换。None 表示不变换。
             norm_mean: 与训练时 Normalize 一致的均值，供反归一化。省略时使用 ImageNet 常数。
                 None 表示跳过均值方差反归一化。
             norm_std: 与 norm_mean 对应的方差。
-            class_groups: {训练 id: [原始 class_id, ...]}。None 或空字典表示全部训练。
-                值为 background 的项是没有 CSV 行的背景类，整图分类会报错。
+            box_scale: 裁剪前按中心外扩的倍数，须为正数。
+            min_side_px: 短边小于该像素的框丢掉。0 表示不按短边筛选。
+            class_groups: {训练 id: [原始 class_id, ...]}。None 表示全部训练。
+                值为 background 的项没有 CSV 行，background_ratio 大于 0 时用来抽背景块。
+            background_ratio: 相对正样本数的背景块比例。0 表示不抽。
+                大于 0 时 class_groups 里须有 background。
+            background_iou: 背景块外扩后与禁区框的 IoU 达到该值则重抽。范围 [0, 1]。
             map_class_id_to_class_name: 训练 id 到绘图名称。有类别列时忽略，名称按筛选结果生成。
                 没有类别列时使用这份映射；None 表示空映射。
+
+        Raises:
+            ValueError: key_map 为空、background_ratio 为负、background_iou 不在 [0, 1]、
+                box_scale 非正、min_side_px 为负，或表里缺少 cx、cy、w、h、img_w、img_h。
         """
-        if key_map is None:
-            key_map = dict(self.DEFAULT_KEY_MAP)
+        if not key_map:
+            raise ValueError("key_map 必须传入")
+        if background_ratio < 0:
+            raise ValueError(f"background_ratio 不能为负，收到 {background_ratio}")
+        if not 0.0 <= background_iou <= 1.0:
+            raise ValueError(f"background_iou 须在 [0, 1]，收到 {background_iou}")
+        if box_scale <= 0:
+            raise ValueError(f"box_scale 须为正数，收到 {box_scale}")
+        if min_side_px < 0:
+            raise ValueError(f"min_side_px 不能为负，收到 {min_side_px}")
+        self.background_ratio = float(background_ratio)
+        self.background_iou = float(background_iou)
+        self.box_scale = float(box_scale)
+        self.min_side_px = float(min_side_px)
+        self._n_positive = 0
         super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
 
         self.norm_mean = None if norm_mean is None else list(norm_mean)
@@ -108,7 +157,7 @@ class ImageClassifierDataset(BaseDataset):
             raw,
             self.class_groups,
             has_label=self._has_label,
-            allow_background=getattr(self, "allow_background", False),
+            allow_background=True,
             background_id=self.background_id,
             background_name=self.BACKGROUND_NAME,
             given_class_names=self._given_class_names,
@@ -117,38 +166,47 @@ class ImageClassifierDataset(BaseDataset):
         self.map_class_id_to_class_name = grouped.class_map
         self._prepare_boxes(raw)
 
-
     def __getitem__(self, index):
-        """读入该行图像，返回 (net_in, net_out)。"""
-        net_in, net_out = {}, {}
-        img_path = str(self.sample_path_table["img_path"].iloc[index])
-
+        """按下标裁一块。"""
+        row = self.sample_path_table.iloc[index]
+        img_path = str(row["img_path"])
         img_np, img_shape = read_img(img_path, None)
-        img_tensor = convert_img_from_numpy_to_tensor_uint8(img_np)
-        img_tv = tv_tensors.Image(img_tensor)
-        if self.transform:
-            img_tv_transformed = self.transform(img_tv)
-        else:
-            img_tv_transformed = img_tv
-        net_in["img_path"] = img_path
-        net_in["img_shape"] = img_shape
-        net_in["img_tv_transformed"] = img_tv_transformed
-        if self._has_label:
-            class_id = self.sample_path_table["class_id"].iloc[index]
-            net_out["class_name"] = self.sample_path_table["class_name"].iloc[index]
-            net_out["class_id"] = int(class_id)
-
-        return net_in, net_out
+        crop = self.crop_cxcywh(
+            img_np,
+            float(row["cx"]),
+            float(row["cy"]),
+            float(row["w"]),
+            float(row["h"]),
+            self.box_scale,
+        )
+        class_name = row["class_name"] if self._has_label else None
+        class_id = int(row["class_id"]) if self._has_label else None
+        return self._pack_crop(img_path, img_shape, crop, class_name, class_id)
 
     def class_name_for_id(self, class_id: int) -> str:
         """绘图用名称。映射里没有该 id 时返回 id 本身的字符串。"""
         return str(self.map_class_id_to_class_name.get(int(class_id), class_id))
 
     def _prepare_boxes(self, raw) -> None:
-        """整图分类没有框。合并后的每个训练 id 至少要有一行。"""
-        del raw
+        """检查框列，按几何条件留行，再把背景行追加到表尾。"""
+        missing = [
+            name
+            for name in ("cx", "cy", "w", "h", "img_w", "img_h")
+            if name not in self.sample_path_table.columns
+        ]
+        if missing:
+            raise ValueError(f"框级 CSV 缺少列 {missing}")
+        geometry = filter_box_geometry(self.sample_path_table, self.min_side_px)
         if self._has_label and self.class_groups:
-            self.require_merged_samples(self.sample_path_table, self.class_groups)
+            self.require_merged_samples(geometry.kept, self.class_groups)
+        if self._has_label and len(geometry.kept) == 0:
+            raise ValueError("筛选后没有样本。检查 class_groups 与 min_side_px")
+        self.sample_path_table = geometry.kept
+        self._n_positive = len(geometry.kept)
+        self.kept_image_paths = (
+            set(geometry.kept["img_path"].astype(str)) if len(geometry.kept) else set()
+        )
+        self._append_background(raw)
 
     @staticmethod
     def get_collate_fn_for_dataloader():
@@ -424,152 +482,6 @@ class ImageClassifierDataset(BaseDataset):
         filtered["class_id"] = original_ids.loc[keep].map(original_to_group).astype(int)
         filtered["class_name"] = filtered["class_id"].map(merged)
         return filtered.reset_index(drop=True)
-
-
-class ImageClassifierFromDetectBoxDataset(ImageClassifierDataset):
-    """一行一个框。CSV 里的 class_id 是原始 id。
-
-    父类读入表并按 class_groups 改写标签后，丢掉 w 或 h 非正的框，以及短边
-    min(w*img_w, h*img_h) 小于 min_side_px 的框。background_ratio 大于 0 时，
-    背景行追加在正样本后面，列与正样本相同。
-
-    Methods:
-        __getitem__: 按该行的框裁图，返回 (net_in, net_out)。
-        refresh_background: 替换表尾的背景行，正样本行保持不变。
-
-    Attributes:
-        box_scale: 裁剪前按中心外扩的倍数，默认 1.2。缩放交给外部 transform。
-        min_side_px: 短边小于该像素的框丢掉。0 表示不按短边筛选。
-        background_ratio: 相对正样本数的背景块比例。0 表示不追加。验证、测试、预测保持 0。
-        background_iou: 背景块外扩后与禁区框的 IoU 达到该值则重抽。范围 [0, 1]。
-        allow_background: 在 super 之前设为 True，类别过滤因此接受 background 分组。
-        kept_image_paths: 保留的正样本框所属图像，供 DataModule 算 train/val/test 的路径交集。
-
-    Note:
-        key_map 为 None 时使用带标签的 DEFAULT_KEY_MAP。预测表没有类别列时传入 PREDICT_KEY_MAP。
-        background_ratio 大于 0 时，追加 round(正样本数 * background_ratio) 个背景行，
-        且 class_groups 里必须有 background。禁区使用类别过滤前、宽高为正的全部框。
-    """
-
-    DEFAULT_KEY_MAP = {
-        "img_path": "path_img",
-        "class_name": "class_name",
-        "class_id": "class_id",
-        "cx": "cx",
-        "cy": "cy",
-        "w": "w",
-        "h": "h",
-        "img_w": "img_w",
-        "img_h": "img_h",
-    }
-    PREDICT_KEY_MAP = {
-        "img_path": "path_img",
-        "cx": "cx",
-        "cy": "cy",
-        "w": "w",
-        "h": "h",
-        "img_w": "img_w",
-        "img_h": "img_h",
-    }
-    _BACKGROUND_ATTEMPTS = 32
-
-    def __init__(
-        self,
-        csv_paths: Sequence[Union[str, Path]],
-        key_map: Optional[Dict[str, str]] = None,
-        transform: Optional[Callable] = None,
-        norm_mean: Optional[Sequence[float]] = ImageClassifierDataset._IMAGENET_MEAN,
-        norm_std: Optional[Sequence[float]] = ImageClassifierDataset._IMAGENET_STD,
-        box_scale: float = 1.2,
-        min_side_px: float = 16.0,
-        class_groups: Optional[Dict[Any, Any]] = None,
-        background_ratio: float = 0.0,
-        background_iou: float = 0.3,
-        map_class_id_to_class_name: Optional[Dict[Any, str]] = None,
-    ):
-        """读入框级 CSV，筛选后再按比例准备背景块。
-
-        Args:
-            csv_paths: 至少一张已存在的 CSV。约定同 BaseDataset。
-            key_map: None 复制 DEFAULT_KEY_MAP。预测表没有类别列时传入 PREDICT_KEY_MAP。
-            transform: 作用于裁剪后图像的变换。None 表示不变换。
-            norm_mean: 交给父类。省略时使用 ImageNet 常数。None 表示跳过均值方差反归一化。
-            norm_std: 与 norm_mean 对应的方差。
-            box_scale: 裁剪前按中心外扩的倍数，须为正数。
-            min_side_px: 短边小于该像素的框丢掉。0 表示不按短边筛选。
-            class_groups: 与 ImageClassifierDataset 相同。值为 background 的训练 id 可以抽背景块。
-            background_ratio: 相对正样本数的背景块比例。0 表示不抽。
-                大于 0 时 class_groups 里须有 background。
-            background_iou: 背景块外扩后与禁区框的 IoU 达到该值则重抽。范围 [0, 1]。
-            map_class_id_to_class_name: 交给父类。有类别列时忽略；预测表没有类别列时用它绘图。
-
-        Raises:
-            ValueError: background_ratio 为负、background_iou 不在 [0, 1]、box_scale 非正、
-                min_side_px 为负，或框级 CSV 缺少 cx、cy、w、h、img_w、img_h。
-        """
-        if background_ratio < 0:
-            raise ValueError(f"background_ratio 不能为负，收到 {background_ratio}")
-        if not 0.0 <= background_iou <= 1.0:
-            raise ValueError(f"background_iou 须在 [0, 1]，收到 {background_iou}")
-        if box_scale <= 0:
-            raise ValueError(f"box_scale 须为正数，收到 {box_scale}")
-        if min_side_px < 0:
-            raise ValueError(f"min_side_px 不能为负，收到 {min_side_px}")
-        self.background_ratio = float(background_ratio)
-        self.background_iou = float(background_iou)
-        self.box_scale = float(box_scale)
-        self.min_side_px = float(min_side_px)
-        self.allow_background = True
-        self._n_positive = 0
-        if key_map is None:
-            key_map = dict(self.DEFAULT_KEY_MAP)
-        super().__init__(
-            csv_paths=csv_paths,
-            key_map=key_map,
-            transform=transform,
-            norm_mean=norm_mean,
-            norm_std=norm_std,
-            class_groups=class_groups,
-            map_class_id_to_class_name=map_class_id_to_class_name,
-        )
-
-    def _prepare_boxes(self, raw) -> None:
-        """检查框列，按几何条件留行，再把背景行追加到表尾。"""
-        missing = [
-            name
-            for name in ("cx", "cy", "w", "h", "img_w", "img_h")
-            if name not in self.sample_path_table.columns
-        ]
-        if missing:
-            raise ValueError(f"框级 CSV 缺少列 {missing}")
-        geometry = filter_box_geometry(self.sample_path_table, self.min_side_px)
-        if self._has_label and self.class_groups:
-            self.require_merged_samples(geometry.kept, self.class_groups)
-        if self._has_label and len(geometry.kept) == 0:
-            raise ValueError("筛选后没有样本。检查 class_groups 与 min_side_px")
-        self.sample_path_table = geometry.kept
-        self._n_positive = len(geometry.kept)
-        self.kept_image_paths = (
-            set(geometry.kept["img_path"].astype(str)) if len(geometry.kept) else set()
-        )
-        self._append_background(raw)
-
-    def __getitem__(self, index):
-        """按下标裁一块。"""
-        row = self.sample_path_table.iloc[index]
-        img_path = str(row["img_path"])
-        img_np, img_shape = read_img(img_path, None)
-        crop = self.crop_cxcywh(
-            img_np,
-            float(row["cx"]),
-            float(row["cy"]),
-            float(row["w"]),
-            float(row["h"]),
-            self.box_scale,
-        )
-        class_name = row["class_name"] if self._has_label else None
-        class_id = int(row["class_id"]) if self._has_label else None
-        return self._pack_crop(img_path, img_shape, crop, class_name, class_id)
 
     def _pack_crop(self, img_path, img_shape, crop, class_name, class_id):
         img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))

@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from lovely_deep_learning.data_module.image_classifier import ImageClassifierFromDetectBoxDataModule
-from lovely_deep_learning.dataset.image_classifier import ImageClassifierFromDetectBoxDataset
+from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
 from lovely_deep_learning.dataset.box_crop_distribution import (
     _short_side_bins,
     assemble_distribution,
@@ -72,8 +72,8 @@ def test_distribution_funnel_is_exclusive_and_geometry_matches(tmp_path, capsys)
         member_counts=None,
         has_label=True,
     )
-    dataset = ImageClassifierFromDetectBoxDataset(
-        [csv_path],
+    dataset = ImageClassifierDataset(
+        [csv_path], key_map=ImageClassifierDataset.DEFAULT_KEY_MAP,
         class_groups=PERSON_CAR,
         min_side_px=16,
         box_scale=1.2,
@@ -141,8 +141,8 @@ def test_merged_id_dropped_by_short_side_is_rejected(tmp_path):
         ],
     )
     with pytest.raises(ValueError, match="训练 id \\[1\\] 没有样本"):
-        ImageClassifierFromDetectBoxDataset(
-            [csv_path],
+        ImageClassifierDataset(
+            [csv_path], key_map=ImageClassifierDataset.DEFAULT_KEY_MAP,
             class_groups=PERSON_CAR,
             min_side_px=16,
         )
@@ -181,8 +181,8 @@ def test_class_groups_report_member_counts(tmp_path):
             )
         ],
     )
-    dataset = ImageClassifierFromDetectBoxDataset(
-        [csv_path],
+    dataset = ImageClassifierDataset(
+        [csv_path], key_map=ImageClassifierDataset.DEFAULT_KEY_MAP,
         class_groups={0: [0, 1, 3], 1: [2]},
         min_side_px=16,
     )
@@ -236,7 +236,7 @@ def test_fit_prints_train_and_val_class_tables(tmp_path, capsys):
     )
     log_dir = tmp_path / "logs" / "version_0"
     module = ImageClassifierFromDetectBoxDataModule(
-        train_csv_paths=[str(train_csv)],
+        train_csv_paths=[str(train_csv)], key_map=ImageClassifierDataset.DEFAULT_KEY_MAP,
         val_csv_paths=[str(val_csv)],
         test_csv_paths=[str(test_csv)],
         predict_csv_paths=[str(val_csv)],
@@ -289,8 +289,8 @@ def test_background_rows_stay_fixed_until_refresh(tmp_path):
         ]
     ).to_csv(csv_path, index=False)
     random.seed(0)
-    dataset = ImageClassifierFromDetectBoxDataset(
-        [csv_path],
+    dataset = ImageClassifierDataset(
+        [csv_path], key_map=ImageClassifierDataset.DEFAULT_KEY_MAP,
         class_groups={0: [0], 1: "background"},
         min_side_px=1,
         background_ratio=1.0,

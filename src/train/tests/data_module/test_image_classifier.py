@@ -8,8 +8,26 @@ from lovely_deep_learning.data_module.image_classifier import ImageClassifierDat
 PATH_TRAIN_CSV_PATHS = ["tests/test_data/dataset/test_image_classifier_train.csv"]
 PATH_PREDICT_CSV_PATHS = ["tests/test_data/dataset/test_image_classifier_predict.csv"]
 
-KEY_MAP = {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id"}
-PREDICT_KEY_MAP = {"img_path": "path_img"}
+KEY_MAP = {
+    "img_path": "path_img",
+    "class_name": "class_name",
+    "class_id": "class_id",
+    "cx": "cx",
+    "cy": "cy",
+    "w": "w",
+    "h": "h",
+    "img_w": "img_w",
+    "img_h": "img_h",
+}
+PREDICT_KEY_MAP = {
+    "img_path": "path_img",
+    "cx": "cx",
+    "cy": "cy",
+    "w": "w",
+    "h": "h",
+    "img_w": "img_w",
+    "img_h": "img_h",
+}
 BATCH_SIZE = 1
 NUM_WORKERS = 1
 TRANSFORM_TRAIN = v2.Compose([v2.Resize(size=(224, 224)), v2.ToDtype(dtype=torch.float32, scale=True)])

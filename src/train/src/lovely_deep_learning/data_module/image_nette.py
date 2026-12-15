@@ -46,6 +46,11 @@ class ImageNetteDataModule(ImageClassifierDataModule):
         predict_key_map=None,
         norm_mean=None,
         norm_std=None,
+        class_groups=None,
+        box_scale: float = 1.2,
+        min_side_px: float = 0.0,
+        background_ratio: float = 0.0,
+        background_iou: float = 0.3,
         dataset_dir="datasets/IMAGENETTE/imagenette2-320",
     ):
         """
@@ -59,8 +64,11 @@ class ImageNetteDataModule(ImageClassifierDataModule):
             测试、预测变换；默认 ``None`` 时父类回退为 ``transform_val``。
         batch_size, num_workers
             各 ``DataLoader`` 批量与 worker 数。
-        key_map, predict_key_map, norm_mean, norm_std
+        key_map, predict_key_map, norm_mean, norm_std, class_groups
             图像分类 DataModule 与 Dataset 共用配置；语义见 ``ImageClassifierDataModule``。
+            ``key_map`` 必须包含框列。整图 CSV 的框是 ``cx=cy=0.5``、``w=h=1``。
+        box_scale, min_side_px, background_ratio, background_iou
+            裁剪和背景参数。整图默认 ``min_side_px=0``、``background_ratio=0``。
         dataset_dir : str or pathlib.Path
             ImageNette 解压后的根目录（含 ``train/``、``val/``）。tar 下载至其父目录，CSV 亦写在父目录下。
         """
@@ -69,6 +77,11 @@ class ImageNetteDataModule(ImageClassifierDataModule):
             predict_key_map=predict_key_map,
             norm_mean=norm_mean,
             norm_std=norm_std,
+            class_groups=class_groups,
+            box_scale=box_scale,
+            min_side_px=min_side_px,
+            background_ratio=background_ratio,
+            background_iou=background_iou,
             train_csv_paths=train_csv_paths,
             val_csv_paths=val_csv_paths,
             test_csv_paths=test_csv_paths,

@@ -33,7 +33,7 @@ from lovely_deep_learning.utils.image import (
     read_img,
 )
 from lovely_deep_learning.dataset.box_crop_distribution import box_keep_masks
-from lovely_deep_learning.dataset.image_classifier import ImageClassifierFromDetectBoxDataset
+from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
 from lovely_deep_learning.transforms.letterbox import LetterBox
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,7 +185,7 @@ def main() -> None:
             skipped += 1
             print(f"[skip] 无法读取: {img_path}")
             continue
-        crop = ImageClassifierFromDetectBoxDataset.crop_cxcywh(
+        crop = ImageClassifierDataset.crop_cxcywh(
             img_np,
             float(row["cx"]),
             float(row["cy"]),

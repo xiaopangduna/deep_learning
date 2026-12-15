@@ -5,7 +5,7 @@
 板端 ``classifier_dump_sigmastar`` 写 JSON。本脚本仍写 CSV。
 ``confusion_from_classifier_dump.py`` 两种都读。
 
-预处理对齐 ``ImageClassifierFromDetectBoxDataset`` / 训练 transform_val：
+预处理对齐 ``ImageClassifierDataset`` / 训练 transform_val：
   BGR 读图 → crop_cxcywh(box_scale) → LetterBox(fill=114)
   3 通道：RGB /255 → ImageNet Normalize
   1 通道（灰度实验）：RGB uint8 → Grayscale(1) → /255，不做 mean/std
@@ -38,7 +38,7 @@ import torch
 from torchvision.transforms.v2 import functional as F
 
 from lovely_deep_learning.utils.image import convert_img_from_numpy_to_tensor_uint8
-from lovely_deep_learning.dataset.image_classifier import ImageClassifierFromDetectBoxDataset
+from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
 from lovely_deep_learning.transforms.letterbox import letterbox_resize_and_pad
 
 try:
@@ -97,7 +97,7 @@ def preprocess_bgr(
     model_h: int,
     in_channels: int,
 ) -> np.ndarray:
-    crop = ImageClassifierFromDetectBoxDataset.crop_cxcywh(bgr, cx, cy, w, h, box_scale)
+    crop = ImageClassifierDataset.crop_cxcywh(bgr, cx, cy, w, h, box_scale)
     letterboxed = letterbox_bgr(crop, model_w, model_h, LETTERBOX_FILL)
     # 与 Dataset：BGR → RGB CHW uint8。灰度在 uint8 上做，与 torchvision Grayscale 截断一致。
     img_tv = convert_img_from_numpy_to_tensor_uint8(letterboxed)
