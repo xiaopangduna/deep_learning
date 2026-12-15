@@ -38,18 +38,6 @@ _BOX_COLUMNS = ("cx", "cy", "w", "h", "img_w", "img_h")
 _EXAMPLE_LIMIT = 3
 
 
-def _class_id_ok(value: Any) -> bool:
-    """class_id 去空白后能转成整数。"""
-    text = str(value).strip()
-    if text == "":
-        return False
-    try:
-        int(text)
-    except ValueError:
-        return False
-    return True
-
-
 def _warn_rows(reason: str, paths) -> None:
     """按原因汇总警告，最多带三条路径。"""
     items = [str(path) for path in paths]
@@ -59,50 +47,8 @@ def _warn_rows(reason: str, paths) -> None:
     logger.warning("%s：%d 行。例如 %s", reason, len(items), shown)
 
 
-def validate_rows(table: pd.DataFrame, *, has_label: bool) -> pd.DataFrame:
-    """删掉标签、框字段或图像不正常的行。宽高不一致时改成文件头里的尺寸。
-
-    没有 class_id 列时不查标签。同一张图在这次调用里只读一次文件头，不解码像素。
-    img_path 会去掉首尾空白后写回。有 class_id 列时必须同时有 class_name，且不能整列为空。
-    参与读图的行全部失败，或删完没有样本时抛出 ValueError。
-
-    Args:
-        table: 读入后的样本表。
-        has_label: 表中有 class_id，且至少一行非空。
-
-    Returns:
-        留下的表。img_w、img_h 可能已被改成转正后的像素宽高。
-
-    Raises:
-        ValueError: 缺少列、class_id 全空、有 class_id 却没有 class_name、
-            图像全部打不开，或删完没有样本。
-    """
-    required = ["img_path", *_BOX_COLUMNS]
-    if has_label:
-        required.append("class_id")
-        required.append("class_name")
-    missing = [name for name in required if name not in table.columns]
-    if missing:
-        raise ValueError(f"框级 CSV 缺少列 {missing}")
-    if len(table) == 0:
-        raise ValueError("校验后没有样本")
-
-    frame = table.copy()
-    frame["img_path"] = frame["img_path"].map(lambda value: str(value).strip())
-    if "class_id" in frame.columns:
-        class_text = frame["class_id"].map(lambda value: str(value).strip())
-        if class_text.eq("").all():
-            raise ValueError("class_id 列全为空")
-    bad_label = pd.Series(False, index=frame.index)
-    if has_label:
-        bad_label = ~frame["class_id"].map(_class_id_ok)
-    bad_box = pd.Series(False, index=frame.index)
-    for name in _BOX_COLUMNS:
-        bad_box = bad_box | pd.to_numeric(frame[name], errors="coerce").isna()
-    _warn_rows("class_id 无效，已删除", frame.loc[bad_label, "img_path"])
-    _warn_rows("框字段不是数字，已删除", frame.loc[bad_box, "img_path"])
-
-    drop = bad_label | bad_box
+def _sync_image_wh(frame: pd.DataFrame, drop: pd.Series) -> tuple[list[str], list[str]]:
+    """按文件头删除打不开的图，并改正不一致的宽高。同一张图只读一次文件头。"""
     decoded: Dict[str, Optional[tuple[int, int]]] = {}
     bad_images: list[str] = []
     resized: list[str] = []
@@ -120,16 +66,62 @@ def validate_rows(table: pd.DataFrame, *, has_label: bool) -> pd.DataFrame:
             frame.at[index, "img_w"] = str(width)
             frame.at[index, "img_h"] = str(height)
             resized.append(path)
-    checked = int((~(bad_label | bad_box)).sum())
-    if checked > 0 and len(bad_images) == checked:
-        shown = "，".join(bad_images[:_EXAMPLE_LIMIT])
-        raise ValueError(f"图像全部解不开。例如 {shown}")
-    _warn_rows("图像解不开，已删除", bad_images)
-    _warn_rows("图像宽高与 CSV 不一致，已改 img_w、img_h", resized)
-    kept = frame.loc[~drop].reset_index(drop=True)
-    if len(kept) == 0:
+    return bad_images, resized
+
+
+def _mapped_columns(headers: Sequence[str], key_map: Dict[str, str]) -> set[str]:
+    """key_map 改名之后的列名。未出现在映射值里的表头保持原名。"""
+    rename = {csv_col: inner for inner, csv_col in key_map.items()}
+    return {rename.get(name, name) for name in headers}
+
+
+def _validate_csvs(csv_paths: Sequence[Union[str, Path]], key_map: Dict[str, str]) -> None:
+    """初始化前逐个检查 CSV 的表头和标签。不创建样本表。
+
+    Args:
+        csv_paths: 至少一张 CSV。
+        key_map: 键是读入后的列名，值是 CSV 表头。
+
+    Raises:
+        FileNotFoundError: CSV 不存在。
+        ValueError: key_map 指向的表头不存在、映射后缺少框列、表为空、
+            class_id 全空，或有标签却没有 class_name。
+    """
+    if not csv_paths:
+        raise ValueError("csv_paths 不能为空")
+    required = {"img_path", *_BOX_COLUMNS}
+    rows = 0
+    saw_class_id = False
+    any_class_id = False
+    missing_class_name = False
+    for raw_path in csv_paths:
+        path = Path(raw_path).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"CSV 文件不存在：{path}")
+        headers = BaseDataset.read_csv_fieldnames(path)
+        missing_map = [csv_col for csv_col in key_map.values() if csv_col not in headers]
+        if missing_map:
+            raise ValueError(f"key_map 指向的表头不在 {path.name} 中：{missing_map}")
+        columns = _mapped_columns(headers, key_map)
+        missing = sorted(required - columns)
+        if missing:
+            raise ValueError(f"框级 CSV 缺少列 {missing}")
+        frame = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
+        rows += len(frame)
+        if "class_id" not in columns:
+            continue
+        saw_class_id = True
+        source = key_map.get("class_id", "class_id")
+        if frame[source].astype(str).str.strip().ne("").any():
+            any_class_id = True
+        if "class_name" not in columns:
+            missing_class_name = True
+    if rows == 0:
         raise ValueError("校验后没有样本")
-    return kept
+    if any_class_id and missing_class_name:
+        raise ValueError("框级 CSV 缺少列 ['class_name']")
+    if saw_class_id and not any_class_id:
+        raise ValueError("class_id 列全为空")
 
 
 class ImageClassifierDataset(BaseDataset):
@@ -162,7 +154,8 @@ class ImageClassifierDataset(BaseDataset):
         带标签的表使用 DEFAULT_KEY_MAP，预测表使用 PREDICT_KEY_MAP。
         不传 class_groups 时，CSV 里出现的 class_id 全部保留。
         分组里某个原始 id 在当前 CSV 中没有行时写警告日志。
-        筛选后某个训练 id 没有样本时只警告。校验只读图像文件头，并按 EXIF 交换宽高。
+        筛选后某个训练 id 没有样本时只警告。初始化前按 csv_paths 和 key_map 检查每个 CSV。
+        生成样本表之后再检查图像和框，删掉不合格的行。检查图像时只读文件头，并按 EXIF 交换宽高。
         background_ratio 大于 0 时，追加四舍五入(正样本数 * background_ratio) 个背景行，
         且 class_groups 里必须有 background。禁区使用类别过滤前、落在图内的全部归一化框。
     """
@@ -244,18 +237,19 @@ class ImageClassifierDataset(BaseDataset):
         self.box_scale = float(box_scale)
         self.min_side_px = float(min_side_px)
         self._n_positive = 0
+        _validate_csvs(csv_paths, key_map)
         super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
-
-        self.norm_mean = None if norm_mean is None else list(norm_mean)
-        self.norm_std = None if norm_std is None else list(norm_std)
-        self.class_groups, self.background_id = parse_groups(class_groups)
-        self._given_class_names = normalize_class_name_map(map_class_id_to_class_name)
         self._has_label = (
             "class_id" in self.sample_path_table.columns
             and len(self.sample_path_table) > 0
             and not self.sample_path_table["class_id"].astype(str).str.strip().eq("").all()
         )
-        self.sample_path_table = validate_rows(self.sample_path_table, has_label=self._has_label)
+
+        self.norm_mean = None if norm_mean is None else list(norm_mean)
+        self.norm_std = None if norm_std is None else list(norm_std)
+        self.class_groups, self.background_id = parse_groups(class_groups)
+        self._given_class_names = normalize_class_name_map(map_class_id_to_class_name)
+        self.sample_path_table = self._build_table()
         raw = self.sample_path_table
         grouped = filter_class_groups(
             raw,
@@ -293,15 +287,42 @@ class ImageClassifierDataset(BaseDataset):
         """绘图用名称。映射里没有该 id 时返回 id 本身的字符串。"""
         return str(self.map_class_id_to_class_name.get(int(class_id), class_id))
 
+    def _build_table(self) -> pd.DataFrame:
+        """去掉路径空白，删除无效行，并按文件头改正图像宽高。
+
+        同一张图只读一次文件头。个别行无效时警告并删除。
+
+        Returns:
+            留下的表。img_w、img_h 可能已被改成转正后的像素宽高。
+
+        Raises:
+            ValueError: 图像全部打不开，或删完没有样本。
+        """
+        frame = self.sample_path_table.copy()
+        frame["img_path"] = frame["img_path"].map(lambda value: str(value).strip())
+        bad_label = pd.Series(False, index=frame.index)
+        if self._has_label:
+            bad_label = ~frame["class_id"].astype(str).str.strip().str.isdigit()
+        bad_box = pd.Series(False, index=frame.index)
+        for name in _BOX_COLUMNS:
+            bad_box = bad_box | pd.to_numeric(frame[name], errors="coerce").isna()
+        _warn_rows("class_id 无效，已删除", frame.loc[bad_label, "img_path"])
+        _warn_rows("框字段不是数字，已删除", frame.loc[bad_box, "img_path"])
+        drop = bad_label | bad_box
+        bad_images, resized = _sync_image_wh(frame, drop)
+        checked = int((~(bad_label | bad_box)).sum())
+        if checked > 0 and len(bad_images) == checked:
+            shown = "，".join(bad_images[:_EXAMPLE_LIMIT])
+            raise ValueError(f"图像全部解不开。例如 {shown}")
+        _warn_rows("图像解不开，已删除", bad_images)
+        _warn_rows("图像宽高与 CSV 不一致，已改 img_w、img_h", resized)
+        kept = frame.loc[~drop].reset_index(drop=True)
+        if len(kept) == 0:
+            raise ValueError("校验后没有样本")
+        return kept
+
     def _prepare_boxes(self, raw) -> None:
-        """检查框列，按几何条件留行，再把背景行追加到表尾。"""
-        missing = [
-            name
-            for name in ("cx", "cy", "w", "h", "img_w", "img_h")
-            if name not in self.sample_path_table.columns
-        ]
-        if missing:
-            raise ValueError(f"框级 CSV 缺少列 {missing}")
+        """按几何条件留行，再把背景行追加到表尾。"""
         geometry = filter_box_geometry(self.sample_path_table, self.min_side_px)
         if self._has_label and self.class_groups:
             require_merged_samples(geometry.kept, self.class_groups)
