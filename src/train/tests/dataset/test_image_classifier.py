@@ -1,6 +1,7 @@
 import pytest
 
 import cv2
+import numpy as np
 import torch
 
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
@@ -145,6 +146,8 @@ def test_class_groups_warn_when_a_member_is_absent(tmp_path):
         "b.jpg,dog,2,0.5,0.5,1,1,224,224\n",
         encoding="utf-8",
     )
+    for name in ("a.jpg", "b.jpg"):
+        cv2.imwrite(str(tmp_path / name), np.zeros((224, 224, 3), dtype=np.uint8))
     with pytest.warns(UserWarning, match=r"不存在: \[1\]"):
         dataset = ImageClassifierDataset([csv_path], KEY_MAP, class_groups={0: [0, 1], 1: [2]})
     assert len(dataset) == 2

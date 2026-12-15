@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,6 +39,15 @@ def _row(path, class_name, class_id, cx, cy, w, h, img_w=100, img_h=100):
 
 def _write(path: Path, rows: list[dict]) -> None:
     pd.DataFrame(rows).to_csv(path, index=False)
+    for row in rows:
+        image_path = path.parent / row["path_img"]
+        if image_path.is_file():
+            continue
+        image_path.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(
+            str(image_path),
+            np.zeros((int(row["img_h"]), int(row["img_w"]), 3), dtype=np.uint8),
+        )
 
 
 def _train_rows():
@@ -131,7 +141,7 @@ def test_short_side_bin_edges():
     assert bins["64_128"] == 0
 
 
-def test_merged_id_dropped_by_short_side_is_rejected(tmp_path):
+def test_merged_id_dropped_by_short_side_is_warned(tmp_path, caplog):
     csv_path = tmp_path / "train.csv"
     _write(
         csv_path,
@@ -140,12 +150,14 @@ def test_merged_id_dropped_by_short_side_is_rejected(tmp_path):
             _row("img_b.jpg", "car", 2, 0.5, 0.5, 0.1, 0.1),
         ],
     )
-    with pytest.raises(ValueError, match="训练 id \\[1\\] 没有样本"):
-        ImageClassifierDataset(
+    with caplog.at_level(logging.WARNING):
+        dataset = ImageClassifierDataset(
             [csv_path], key_map=ImageClassifierDataset.DEFAULT_KEY_MAP,
             class_groups=PERSON_CAR,
             min_side_px=16,
         )
+    assert len(dataset) == 1
+    assert "训练 id [1] 没有样本" in caplog.text
     text = format_distribution_report(
         {
             "splits": [

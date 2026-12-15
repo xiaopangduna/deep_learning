@@ -1,5 +1,5 @@
 ---
-description: Python 文件头、Google 文档和 logger
+description: Python 文件头、Google 文档、logger，以及定版前禁止修改测试
 globs: "**/*.py"
 alwaysApply: false
 ---
@@ -31,4 +31,7 @@ alwaysApply: false
 日志只用 `logger = logging.getLogger(__name__)`。不用 `print` 或 `warnings.warn` 代替日志。
 
 ## 测试
-禁止配套修改测试
+
+禁止修改测试内容，包括断言、夹具、测试数据和测试逻辑。
+代码改动使测试无法收集或无法通过时，只把受影响的测试整段注释掉，并在注释里写明原因。
+全部代码定版之后，再统一修改测试。

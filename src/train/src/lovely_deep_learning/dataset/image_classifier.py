@@ -9,6 +9,7 @@
 """
 
 import csv
+import logging
 import random
 import warnings
 from typing import List, Dict, Optional, Callable, Any, Union, Sequence
@@ -28,6 +29,108 @@ from ..utils.image import (
     convert_img_from_tensor_to_numpy_uint8,
     read_img,
 )
+
+logger = logging.getLogger(__name__)
+
+_BOX_COLUMNS = ("cx", "cy", "w", "h", "img_w", "img_h")
+_EXAMPLE_LIMIT = 3
+
+
+def _class_id_ok(value: Any) -> bool:
+    """class_id 去空白后能转成整数。"""
+    text = str(value).strip()
+    if text == "":
+        return False
+    try:
+        int(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _decoded_wh(path: str) -> Optional[tuple[int, int]]:
+    """整图解码。失败时返回 None，不保留像素。"""
+    image = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    if image is None or image.size == 0 or image.ndim < 2:
+        return None
+    height, width = int(image.shape[0]), int(image.shape[1])
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
+def _warn_rows(reason: str, paths) -> None:
+    """按原因汇总警告，最多带三条路径。"""
+    items = [str(path) for path in paths]
+    if not items:
+        return
+    shown = "，".join(items[:_EXAMPLE_LIMIT])
+    logger.warning("%s：%d 行。例如 %s", reason, len(items), shown)
+
+
+def validate_rows(table: pd.DataFrame, *, has_label: bool) -> pd.DataFrame:
+    """删掉标签、框字段或图像不正常的行。宽高不一致时改成解码结果。
+
+    没有 class_id 列时不查标签。同一张图在这次调用里只解码一次，像素不保留。
+    参与解码的行全部失败，或删完没有样本时抛出 ValueError。
+
+    Args:
+        table: 读入后的样本表。
+        has_label: 表中有 class_id，且至少一行非空。
+
+    Returns:
+        留下的表。img_w、img_h 可能已被改成图像的像素宽高。
+
+    Raises:
+        ValueError: 缺少 img_path 或框列、图像全部解不开，或删完没有样本。
+    """
+    if len(table) == 0:
+        return table.copy()
+    required = ["img_path", *_BOX_COLUMNS]
+    if has_label:
+        required.append("class_id")
+    missing = [name for name in required if name not in table.columns]
+    if missing:
+        raise ValueError(f"框级 CSV 缺少列 {missing}")
+
+    frame = table.copy()
+    bad_label = pd.Series(False, index=frame.index)
+    if has_label:
+        bad_label = ~frame["class_id"].map(_class_id_ok)
+    bad_box = pd.Series(False, index=frame.index)
+    for name in _BOX_COLUMNS:
+        bad_box = bad_box | pd.to_numeric(frame[name], errors="coerce").isna()
+    _warn_rows("class_id 无效，已删除", frame.loc[bad_label, "img_path"])
+    _warn_rows("框字段不是数字，已删除", frame.loc[bad_box, "img_path"])
+
+    drop = bad_label | bad_box
+    decoded: Dict[str, Optional[tuple[int, int]]] = {}
+    bad_images: list[str] = []
+    resized: list[str] = []
+    for index in frame.index[~drop]:
+        path = str(frame.at[index, "img_path"]).strip()
+        if path not in decoded:
+            decoded[path] = _decoded_wh(path)
+        size = decoded[path]
+        if size is None:
+            bad_images.append(path)
+            drop.at[index] = True
+            continue
+        width, height = size
+        if float(frame.at[index, "img_w"]) != width or float(frame.at[index, "img_h"]) != height:
+            frame.at[index, "img_w"] = str(width)
+            frame.at[index, "img_h"] = str(height)
+            resized.append(path)
+    checked = int((~(bad_label | bad_box)).sum())
+    if checked > 0 and len(bad_images) == checked:
+        shown = "，".join(bad_images[:_EXAMPLE_LIMIT])
+        raise ValueError(f"图像全部解不开。例如 {shown}")
+    _warn_rows("图像解不开，已删除", bad_images)
+    _warn_rows("图像宽高与 CSV 不一致，已改 img_w、img_h", resized)
+    kept = frame.loc[~drop].reset_index(drop=True)
+    if len(kept) == 0:
+        raise ValueError("校验后没有样本")
+    return kept
 
 
 class ImageClassifierDataset(BaseDataset):
@@ -59,7 +162,8 @@ class ImageClassifierDataset(BaseDataset):
         key_map 必须传入。映射后的表要有 img_path、cx、cy、w、h、img_w、img_h。
         带标签的表使用 DEFAULT_KEY_MAP，预测表使用 PREDICT_KEY_MAP。
         不传 class_groups 时，CSV 里出现的 class_id 全部保留。
-        分组里某个原始 id 在当前 CSV 中没有行时发出 UserWarning。合并后的训练 id 在筛选后须至少有一行。
+        分组里某个原始 id 在当前 CSV 中没有行时发出 UserWarning。
+        筛选后某个训练 id 没有样本时只警告。校验会整图解码，像素不保留。
         background_ratio 大于 0 时，追加 round(正样本数 * background_ratio) 个背景行，
         且 class_groups 里必须有 background。禁区使用类别过滤前、宽高为正的全部框。
     """
@@ -152,6 +256,7 @@ class ImageClassifierDataset(BaseDataset):
             and len(self.sample_path_table) > 0
             and not self.sample_path_table["class_id"].astype(str).str.strip().eq("").all()
         )
+        self.sample_path_table = validate_rows(self.sample_path_table, has_label=self._has_label)
         raw = self.sample_path_table
         grouped = filter_class_groups(
             raw,
@@ -425,7 +530,7 @@ class ImageClassifierDataset(BaseDataset):
         """分组训练 id 到用 + 拼起来的原名。
 
         某个原始 id 在当前表里没有行时发出 UserWarning，名字里跳过它。
-        合并后的训练 id 是否还有样本，由 require_merged_samples 在筛选之后检查。
+        合并后的训练 id 是否还有样本，由 require_merged_samples 在筛选之后警告。
         """
         names = ImageClassifierDataset.names_by_original_id(table)
         missing = sorted(
@@ -451,7 +556,7 @@ class ImageClassifierDataset(BaseDataset):
 
     @staticmethod
     def require_merged_samples(table, groups: Dict[int, list[int]]) -> None:
-        """每个合并后的训练 id 在筛选后的表里至少有一行。"""
+        """筛选后没有行的训练 id 只警告。"""
         if not groups:
             return
         present = set()
@@ -462,7 +567,7 @@ class ImageClassifierDataset(BaseDataset):
                     present.add(int(text))
         missing = sorted(group_id for group_id in groups if group_id not in present)
         if missing:
-            raise ValueError(f"筛选后训练 id {missing} 没有样本。检查 class_groups")
+            logger.warning("筛选后训练 id %s 没有样本。检查 class_groups", missing)
 
     @staticmethod
     def rows_in_groups(table, groups: Dict[int, list[int]], merged: Dict[int, str]):
