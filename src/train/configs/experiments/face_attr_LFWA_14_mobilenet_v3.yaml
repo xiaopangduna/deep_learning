@@ -58,14 +58,14 @@ data:
     box_scale: 1.0
     min_side_px: 32
     train_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     val_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     test_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
-      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     predict_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-3_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
     attribute_columns:
       - attr_age_0
       - attr_age_1
