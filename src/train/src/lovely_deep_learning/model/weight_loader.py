@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 @File    :   weight_loader.py
-@Time    :   2026/12/14
+@Time    :   2026/12/15
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
@@ -14,7 +14,7 @@ import logging
 import os
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, NamedTuple, Union
 
 import torch
 import torch.nn as nn
@@ -31,6 +31,15 @@ WEIGHT_OPTS_BY_FORMAT: Dict[str, frozenset[str]] = {
 
 _STEP_KEYS = frozenset({"format", "path", "opts"})
 _DISALLOWED_TOP_LEVEL_WEIGHT_KEYS = ("format", "path", "opts")
+
+
+class _StepSettings(NamedTuple):
+    """一步加载要用的设备、strict、键前缀和切片起点。"""
+
+    map_location: Any
+    strict: bool
+    src_key_prefix: str
+    src_key_slice_start: int
 
 
 class WeightLoader:
@@ -170,18 +179,27 @@ class WeightLoader:
         handler(module, path, step)
 
     @staticmethod
-    def _step_load_settings(step: Dict[str, Any]) -> tuple[Any, bool, str, int]:
-        # 取出这一步的设备、strict、键前缀和切片起点。
-        return (
-            step.get("map_location", "cpu"),
-            step.get("strict", False),
-            step.get("src_key_prefix", "layers."),
-            int(step.get("src_key_slice_start", 0)),
+    def _step_load_settings(step: Dict[str, Any]) -> _StepSettings:
+        # 默认值集中在这里。调用处按字段名取这一步要用的项。
+        return _StepSettings(
+            map_location=step.get("map_location", "cpu"),
+            strict=step.get("strict", False),
+            src_key_prefix=step.get("src_key_prefix", "layers."),
+            src_key_slice_start=int(step.get("src_key_slice_start", 0)),
         )
 
     @staticmethod
     def _torch_load(path: Union[str, Path], map_location: Any) -> Any:
+        # 全文件只在这里调用 torch.load。
         return torch.load(str(path), map_location=map_location, weights_only=False)
+
+    @classmethod
+    def _read_state_dict(
+        cls, path: Union[str, Path], map_location: Any
+    ) -> Dict[str, Any]:
+        """读权重文件并取出 state_dict，不去 Lightning 的 model. 前缀。"""
+        payload = cls._torch_load(path, map_location)
+        return cls._checkpoint_state_dict(payload, strip_model_prefix=False)
 
     @staticmethod
     def _ensure_official_file(path: str, url: str | None) -> None:
@@ -296,21 +314,24 @@ class WeightLoader:
         self, module: nn.Module, source: Dict[str, Any], step: Dict[str, Any]
     ) -> None:
         # 按前缀和切片对齐键名，形状一致的写入模块。
-        _, strict, prefix, slice_start = self._step_load_settings(step)
-        if slice_start < 0:
+        settings = self._step_load_settings(step)
+        if settings.src_key_slice_start < 0:
             raise ValueError("'src_key_slice_start' must be a non-negative integer.")
         mapped, missing, mismatch = self._match_state_dict(
-            module, source, prefix=prefix, slice_start=slice_start
+            module,
+            source,
+            prefix=settings.src_key_prefix,
+            slice_start=settings.src_key_slice_start,
         )
-        module.load_state_dict(mapped, strict=strict)
+        module.load_state_dict(mapped, strict=settings.strict)
         self._log_load_match(
             step,
             len(source),
             len(mapped),
             missing,
             mismatch,
-            prefix,
-            slice_start,
+            settings.src_key_prefix,
+            settings.src_key_slice_start,
         )
 
     def _load_step_official(
@@ -318,7 +339,7 @@ class WeightLoader:
     ) -> None:
         # 官方权重。文件名含 yolo 时用 ultralytics 读取，否则按 state_dict 对齐写入。
         file_path = step["path"]
-        map_location, _, _, _ = self._step_load_settings(step)
+        settings = self._step_load_settings(step)
         self._ensure_official_file(file_path, step.get("url"))
 
         if "yolo" in file_path.lower():
@@ -326,10 +347,7 @@ class WeightLoader:
 
             source_state_dict = YOLO(file_path).state_dict()
         else:
-            payload = self._torch_load(file_path, map_location)
-            source_state_dict = self._checkpoint_state_dict(
-                payload, strip_model_prefix=False
-            )
+            source_state_dict = self._read_state_dict(file_path, settings.map_location)
 
         self._load_mapped_state_dict(module, source_state_dict, step)
 
@@ -339,20 +357,19 @@ class WeightLoader:
         # 剪枝权重由 torch_pruning 按原键名写回，不做前缀对齐。
         import torch_pruning as tp
 
-        map_location, _, _, _ = self._step_load_settings(step)
-        payload = self._torch_load(source_path, map_location)
-        state_dict = self._checkpoint_state_dict(payload, strip_model_prefix=False)
+        settings = self._step_load_settings(step)
+        state_dict = self._read_state_dict(source_path, settings.map_location)
         tp.load_state_dict(module, state_dict=state_dict)
 
     def _load_step_dense(
         self, module: nn.Module, source_path: Path, step: Dict[str, Any]
     ) -> None:
         # Lightning checkpoint 去掉 model. 前缀后直接加载。普通 state_dict 再做键名对齐。
-        map_location, strict, _, _ = self._step_load_settings(step)
-        payload = self._torch_load(source_path, map_location)
+        settings = self._step_load_settings(step)
+        payload = self._torch_load(source_path, settings.map_location)
         if isinstance(payload, dict) and isinstance(payload.get("state_dict"), dict):
             state = self._checkpoint_state_dict(payload, strip_model_prefix=True)
-            module.load_state_dict(state, strict=strict)
+            module.load_state_dict(state, strict=settings.strict)
             return
         state = self._checkpoint_state_dict(payload, strip_model_prefix=False)
         self._load_mapped_state_dict(module, state, step)
