@@ -16,8 +16,10 @@ from pathlib import Path
 from torchvision import tv_tensors
 
 from .base import BaseDataset
+from .batch import collate_net_in_tuple
 from .box_crop_distribution import box_keep_masks
 from .image_classifier import ImageClassifierDataset, ImageClassifierFromDetectBoxDataset
+from ..utils.image import convert_img_from_numpy_to_tensor_uint8, read_img
 
 
 class AttributeFromDetectBoxDataset(BaseDataset):
@@ -130,7 +132,7 @@ class AttributeFromDetectBoxDataset(BaseDataset):
     def __getitem__(self, index: int):
         row = self.sample_path_table.iloc[index]
         img_path = str(row["img_path"])
-        img_np, img_shape = self.read_img(img_path, None)
+        img_np, img_shape = read_img(img_path, None)
         crop = ImageClassifierFromDetectBoxDataset.crop_cxcywh(
             img_np,
             float(row["cx"]),
@@ -139,7 +141,7 @@ class AttributeFromDetectBoxDataset(BaseDataset):
             float(row["h"]),
             self.box_scale,
         )
-        img_tv = tv_tensors.Image(BaseDataset.convert_img_from_numpy_to_tensor_uint8(crop))
+        img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))
         if self.transform:
             img_tv = self.transform(img_tv)
         net_in = {
@@ -156,7 +158,7 @@ class AttributeFromDetectBoxDataset(BaseDataset):
         """把 ``attr`` 堆成 ``(B, K)`` ``float32``。整批都没有标签时 ``net_out`` 为 ``{}``。"""
 
         def collate_fn(samples):
-            net_in = BaseDataset.collate_net_in_tuple(samples)
+            net_in = collate_net_in_tuple(samples)
             net_outs = [net_out for _, net_out in samples]
             if not net_outs or all(not net_out for net_out in net_outs):
                 return net_in, {}

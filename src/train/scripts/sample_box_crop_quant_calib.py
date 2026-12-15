@@ -27,6 +27,11 @@ import torch
 from torchvision.tv_tensors import Image as TvImage
 
 from lovely_deep_learning.dataset.base import BaseDataset
+from lovely_deep_learning.utils.image import (
+    convert_img_from_numpy_to_tensor_uint8,
+    convert_img_from_tensor_to_numpy_uint8,
+    read_img,
+)
 from lovely_deep_learning.dataset.box_crop_distribution import box_keep_masks
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierFromDetectBoxDataset
 from lovely_deep_learning.transforms.letterbox import LetterBox
@@ -146,11 +151,11 @@ def _letterbox_crop(
     letterbox: LetterBox,
 ) -> np.ndarray:
     """BGR crop → LetterBox → BGR ``(H, W, 3)`` uint8。"""
-    rgb = BaseDataset.convert_img_from_numpy_to_tensor_uint8(crop_bgr)
+    rgb = convert_img_from_numpy_to_tensor_uint8(crop_bgr)
     out = letterbox(TvImage(rgb))
     if not torch.is_tensor(out):
         raise TypeError(f"LetterBox 输出类型异常: {type(out)}")
-    return BaseDataset.convert_img_from_tensor_to_numpy_uint8(out)
+    return convert_img_from_tensor_to_numpy_uint8(out)
 
 
 def main() -> None:
@@ -175,7 +180,7 @@ def main() -> None:
     skipped = 0
     for i, row in sampled.iterrows():
         img_path = str(row["img_path"])
-        img_np, _ = BaseDataset.read_img(img_path, None)
+        img_np, _ = read_img(img_path, None)
         if img_np is None:
             skipped += 1
             print(f"[skip] 无法读取: {img_path}")

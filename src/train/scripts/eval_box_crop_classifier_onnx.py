@@ -37,7 +37,7 @@ import numpy as np
 import torch
 from torchvision.transforms.v2 import functional as F
 
-from lovely_deep_learning.dataset.base import BaseDataset
+from lovely_deep_learning.utils.image import convert_img_from_numpy_to_tensor_uint8
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierFromDetectBoxDataset
 from lovely_deep_learning.transforms.letterbox import letterbox_resize_and_pad
 
@@ -100,7 +100,7 @@ def preprocess_bgr(
     crop = ImageClassifierFromDetectBoxDataset.crop_cxcywh(bgr, cx, cy, w, h, box_scale)
     letterboxed = letterbox_bgr(crop, model_w, model_h, LETTERBOX_FILL)
     # 与 Dataset：BGR → RGB CHW uint8。灰度在 uint8 上做，与 torchvision Grayscale 截断一致。
-    img_tv = BaseDataset.convert_img_from_numpy_to_tensor_uint8(letterboxed)
+    img_tv = convert_img_from_numpy_to_tensor_uint8(letterboxed)
     if in_channels == 1:
         img_tv = F.rgb_to_grayscale(img_tv, num_output_channels=1)
     elif in_channels != 3:

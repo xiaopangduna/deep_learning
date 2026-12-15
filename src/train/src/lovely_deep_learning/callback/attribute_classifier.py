@@ -31,7 +31,9 @@ from torchvision.utils import make_grid
 
 from .sample_batch import TrainValSamplePicker
 from ..dataset.base import BaseDataset
+from ..dataset.batch import model_float_images, stack_batch_images
 from ..dataset.image_classifier import ImageClassifierDataset
+from ..utils.image import convert_img_from_numpy_to_tensor_uint8
 
 COLOR_TP: tuple[int, int, int] = (0, 170, 0)
 COLOR_FP: tuple[int, int, int] = (0, 0, 220)
@@ -1375,7 +1377,7 @@ def _validation_thresholds(trainer, pl_module) -> np.ndarray | None:
                 net_in, net_out = batch
                 if not isinstance(net_out, dict) or "attr" not in net_out:
                     continue
-                images = BaseDataset.model_float_images(BaseDataset.stack_batch_images(net_in)).to(device)
+                images = model_float_images(stack_batch_images(net_in)).to(device)
                 posterior = pl_module.postprocess.run(pl_module(images))
                 scores.append(posterior["probs"].detach().float().cpu())
                 labels.append(net_out["attr"].detach().cpu())
@@ -1434,7 +1436,7 @@ def _panel_grid(panels: list[np.ndarray], nrow: int) -> np.ndarray:
     for panel in panels:
         canvas = np.full((height, width, 3), 255, dtype=np.uint8)
         canvas[: panel.shape[0], : panel.shape[1]] = panel
-        tensors.append(BaseDataset.convert_img_from_numpy_to_tensor_uint8(canvas).float() / 255.0)
+        tensors.append(convert_img_from_numpy_to_tensor_uint8(canvas).float() / 255.0)
     grid = make_grid(tensors, nrow=nrow)
     return (grid.clamp(0, 1) * 255).to(torch.uint8).permute(1, 2, 0).numpy()
 

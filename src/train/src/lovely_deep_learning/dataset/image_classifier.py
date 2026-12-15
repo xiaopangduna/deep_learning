@@ -13,7 +13,13 @@ import cv2
 from torchvision import tv_tensors
 
 from .base import BaseDataset
+from .batch import collate_net_in_tuple
 from .box_crop_distribution import assemble_distribution, box_keep_masks
+from ..utils.image import (
+    convert_img_from_numpy_to_tensor_uint8,
+    convert_img_from_tensor_to_numpy_uint8,
+    read_img,
+)
 
 
 class ImageClassifierDataset(BaseDataset):
@@ -108,8 +114,8 @@ class ImageClassifierDataset(BaseDataset):
         net_in, net_out = {}, {}
         img_path = str(self.sample_path_table["img_path"].iloc[index])
 
-        img_np, img_shape = self.read_img(img_path, None)
-        img_tensor = BaseDataset.convert_img_from_numpy_to_tensor_uint8(img_np)
+        img_np, img_shape = read_img(img_path, None)
+        img_tensor = convert_img_from_numpy_to_tensor_uint8(img_np)
         img_tv = tv_tensors.Image(img_tensor)
         if self.transform:
             img_tv_transformed = self.transform(img_tv)
@@ -154,7 +160,7 @@ class ImageClassifierDataset(BaseDataset):
     @staticmethod
     def get_collate_fn_for_dataloader():
         def collate_fn(samples):
-            net_in = BaseDataset.collate_net_in_tuple(samples)
+            net_in = collate_net_in_tuple(samples)
             net_out_tuple = tuple(no for _, no in samples)
             if not net_out_tuple or all(not no for no in net_out_tuple):
                 return net_in, {}
@@ -208,7 +214,7 @@ class ImageClassifierDataset(BaseDataset):
         img_uint8 = (img_clamped * 255).to(torch.uint8)
 
         # 调用基类的转换函数
-        return BaseDataset.convert_img_from_tensor_to_numpy_uint8(img_uint8)
+        return convert_img_from_tensor_to_numpy_uint8(img_uint8)
 
     def draw_target_and_predict_label_on_numpy(
         self,
@@ -574,7 +580,7 @@ class ImageClassifierFromDetectBoxDataset(ImageClassifierDataset):
             return self._background_item()
         row = self.sample_path_table.iloc[index]
         img_path = str(row["img_path"])
-        img_np, img_shape = self.read_img(img_path, None)
+        img_np, img_shape = read_img(img_path, None)
         crop = self.crop_cxcywh(
             img_np,
             float(row["cx"]),
@@ -588,7 +594,7 @@ class ImageClassifierFromDetectBoxDataset(ImageClassifierDataset):
         return self._pack_crop(img_path, img_shape, crop, class_name, class_id)
 
     def _pack_crop(self, img_path, img_shape, crop, class_name, class_id):
-        img_tv = tv_tensors.Image(BaseDataset.convert_img_from_numpy_to_tensor_uint8(crop))
+        img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))
         if self.transform:
             img_tv = self.transform(img_tv)
         net_in = {
@@ -604,7 +610,7 @@ class ImageClassifierFromDetectBoxDataset(ImageClassifierDataset):
 
     def _background_item(self):
         img_path, cx, cy, width, height = self._sample_background_box()
-        img_np, img_shape = self.read_img(img_path, None)
+        img_np, img_shape = read_img(img_path, None)
         crop = self.crop_cxcywh(img_np, cx, cy, width, height, self.box_scale)
         return self._pack_crop(
             img_path,

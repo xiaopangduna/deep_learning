@@ -12,8 +12,14 @@ from torchvision.ops import batched_nms
 from ultralytics.utils.ops import non_max_suppression
 
 from .base import BaseDataset
+from .batch import prepare_net_in_sample
 from ..nn.head import Detect
 from ..transforms.mosaic import resize_long_side
+from ..utils.image import (
+    convert_img_from_numpy_to_tensor_uint8,
+    convert_img_from_tensor_to_numpy_uint8,
+    read_img,
+)
 
 
 def iou_xyxy_pair(a: np.ndarray, b: np.ndarray) -> float:
@@ -368,9 +374,9 @@ class ObjectDetectDataset(BaseDataset):
     def __getitem__(self, index: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         img_path = str(self.sample_path_table["img_path"].iloc[index])
         if not self._has_label:
-            img_np, img_shape = BaseDataset.read_img(img_path, None)
+            img_np, img_shape = read_img(img_path, None)
             img_tv = tv_tensors.Image(
-                BaseDataset.convert_img_from_numpy_to_tensor_uint8(img_np)
+                convert_img_from_numpy_to_tensor_uint8(img_np)
             )
             net_in: Dict[str, Any] = {
                 "img_path": img_path,
@@ -399,9 +405,9 @@ class ObjectDetectDataset(BaseDataset):
             }
             return net_in, net_out
 
-        img_np, img_shape = BaseDataset.read_img(img_path, None)
+        img_np, img_shape = read_img(img_path, None)
         img_tv = tv_tensors.Image(
-            BaseDataset.convert_img_from_numpy_to_tensor_uint8(img_np)
+            convert_img_from_numpy_to_tensor_uint8(img_np)
         )
         object_label_path = str(
             self.sample_path_table["object_label_path"].iloc[index]
@@ -451,7 +457,7 @@ class ObjectDetectDataset(BaseDataset):
             net_in_list: list[Dict[str, Any]] = []
             net_out_list: list[Dict[str, Any]] = []
             for i, (ni0, no0) in enumerate(zip(net_in_tuple, net_out_tuple)):
-                ni = BaseDataset.prepare_net_in_sample(ni0)
+                ni = prepare_net_in_sample(ni0)
                 if not no0:
                     net_in_list.append(ni)
                     net_out_list.append({})
@@ -803,4 +809,4 @@ class ObjectDetectDataset(BaseDataset):
         img_uint8 = (img_clamped * 255).to(torch.uint8)
 
         # 调用基类的转换函数
-        return BaseDataset.convert_img_from_tensor_to_numpy_uint8(img_uint8)
+        return convert_img_from_tensor_to_numpy_uint8(img_uint8)

@@ -447,7 +447,7 @@ def run_inference(
     batch_size: int,
     num_workers: int,
 ) -> dict[str, tuple[int, float]]:
-    from lovely_deep_learning.dataset.base import BaseDataset
+    from lovely_deep_learning.dataset.batch import stack_batch_images
     from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
 
     collate = ImageClassifierDataset.get_collate_fn_for_dataloader()
@@ -463,7 +463,7 @@ def run_inference(
     offset = 0
     with torch.inference_mode():
         for net_in, _net_out in tqdm(loader, desc="infer", unit="batch"):
-            images = BaseDataset.stack_batch_images(net_in).to(device, non_blocking=True)
+            images = stack_batch_images(net_in).to(device, non_blocking=True)
             parsed = module.postprocess.run(module(images))
             pred_ids = parsed["pred_ids"].detach().cpu()
             pred_conf = parsed["pred_conf"].detach().cpu()

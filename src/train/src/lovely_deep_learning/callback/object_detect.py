@@ -23,13 +23,14 @@ import torch
 from torchvision.utils import make_grid
 
 from .sample_batch import TrainValSamplePicker
-from ..dataset.base import BaseDataset
+from ..dataset.batch import stack_batch_images
 from ..dataset.object_detect import (
     ObjectDetectDataset,
     boxes_layout_to_xyxy_numpy,
     greedy_match_pred_gt_iou,
     metric_pred_item_to_xyxy_cls_score_numpy,
 )
+from ..utils.image import convert_img_from_numpy_to_tensor_uint8
 from ..utils.io import (
     instances_to_json_str,
     write_row_dicts_to_csv_path_skip_if_empty,
@@ -159,7 +160,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
                 match_by_iou=True,
                 iou_match_threshold=self.match_iou_thres,
             )
-            t = ObjectDetectDataset.convert_img_from_numpy_to_tensor_uint8(panel)
+            t = convert_img_from_numpy_to_tensor_uint8(panel)
             panels.append(t)
 
         img_grid = make_grid(panels, nrow=self.nrow)
@@ -314,7 +315,7 @@ class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
         dataset: ObjectDetectDataset = trainer.test_dataloaders.dataset
         net_in, net_out = batch
         box_fmt = _map_pred_box_format(pl_module)
-        img_tv = BaseDataset.stack_batch_images(net_in).detach().cpu()
+        img_tv = stack_batch_images(net_in).detach().cpu()
         img_paths = [ni["img_path"] for ni in net_in]
         B = len(metric_preds)
 
@@ -408,7 +409,7 @@ class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
         dataset: ObjectDetectDataset = trainer.predict_dataloaders.dataset
         net_in, _net_out = batch
         box_fmt = _map_pred_box_format(pl_module)
-        img_tv = BaseDataset.stack_batch_images(net_in).detach().cpu()
+        img_tv = stack_batch_images(net_in).detach().cpu()
         img_paths = [ni["img_path"] for ni in net_in]
         B = len(metric_preds)
 

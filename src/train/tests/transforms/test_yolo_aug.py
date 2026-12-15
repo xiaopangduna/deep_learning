@@ -5,7 +5,7 @@ import random
 import numpy as np
 import torch
 
-from lovely_deep_learning.dataset.base import BaseDataset
+from lovely_deep_learning.dataset.batch import model_float_images
 from lovely_deep_learning.dataset.object_detect import ObjectDetectDataset
 from lovely_deep_learning.transforms.yolo_aug import random_affine
 
@@ -74,8 +74,8 @@ def test_numpy_aug_dataset_returns_uint8_square():
 
 def test_model_float_images_scales_uint8():
     raw = torch.tensor([0, 255], dtype=torch.uint8).reshape(1, 1, 1, 2)
-    out = BaseDataset.model_float_images(raw)
+    out = model_float_images(raw)
     assert out.dtype == torch.float32
     assert torch.allclose(out, torch.tensor([0.0, 1.0]).reshape(1, 1, 1, 2))
     already = torch.tensor([0.5])
-    assert BaseDataset.model_float_images(already) is already
+    assert model_float_images(already) is already

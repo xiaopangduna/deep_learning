@@ -1,4 +1,3 @@
-"""CSV datasets. Each sample is ``(net_in, net_out)``."""
 
 from .attribute_classifier import AttributeFromDetectBoxDataset
 from .base import BaseDataset

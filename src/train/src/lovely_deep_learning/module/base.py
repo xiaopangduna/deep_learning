@@ -8,8 +8,8 @@ from lightning.pytorch.cli import instantiate_class
 import torch
 from torch.optim.lr_scheduler import LRScheduler
 
+from lovely_deep_learning.dataset.batch import model_float_images, stack_batch_images
 from lovely_deep_learning.model.structure_net import StructureNet
-from lovely_deep_learning.dataset.base import BaseDataset
 
 
 def _class_path_cfg(spec: Any) -> dict[str, Any] | None:
@@ -89,7 +89,7 @@ class BaseModule(pl.LightningModule):
     ``optimizer``、``lr_scheduler``、``criterion``、``postprocess``、``metrics``；
     在 ``__init__`` 中校验非空并挂到 ``self.*``。
 
-    **Batch 约定**（与 ``BaseDataset.collate_net_in_tuple`` 对齐）::
+    **Batch 约定**（与 ``dataset.batch.collate_net_in_tuple`` 对齐）::
 
         net_in:  tuple[dict]   # 每样本含 img_path / img_tv_transformed / img 等
         net_out: dict | tuple  # 分类为 batched dict；检测为 tuple[dict]（变长 GT）
@@ -168,7 +168,7 @@ class BaseModule(pl.LightningModule):
             检测为每图 list[dict]）。
         """
         net_in, net_out = batch
-        imgs = BaseDataset.model_float_images(BaseDataset.stack_batch_images(net_in))
+        imgs = model_float_images(stack_batch_images(net_in))
         batch_size = imgs.shape[0]
         preds = self(imgs)
         loss = self.criterion(preds, net_out=net_out, net_in=net_in)
@@ -226,7 +226,7 @@ class BaseModule(pl.LightningModule):
     def predict_step(self, batch, batch_idx):
         """推理阶段不算 loss / metrics，仅 postprocess 后返回 ``metric_preds``。"""
         net_in, _net_out = batch
-        imgs = BaseDataset.model_float_images(BaseDataset.stack_batch_images(net_in))
+        imgs = model_float_images(stack_batch_images(net_in))
         with torch.inference_mode():
             preds = self(imgs)
             metric_preds = self.postprocess.run(preds)

@@ -23,6 +23,7 @@ from torchvision.utils import make_grid
 
 from .sample_batch import TrainValSamplePicker
 from ..dataset.image_classifier import ImageClassifierDataset
+from ..utils.image import convert_img_from_numpy_to_tensor_uint8
 
 
 class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
@@ -97,7 +98,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
 
         - :meth:`~lovely_deep_learning.dataset.image_classifier.ImageClassifierDataset.convert_img_from_tensor_to_numpy`
         - :meth:`~lovely_deep_learning.dataset.image_classifier.ImageClassifierDataset.draw_target_and_predict_label_on_numpy`
-        - :meth:`~lovely_deep_learning.dataset.base.BaseDataset.convert_img_from_numpy_to_tensor_uint8`
+        - :func:`~lovely_deep_learning.utils.image.convert_img_from_numpy_to_tensor_uint8`
         """
         metric_preds = outputs.get("metric_preds")
         net_out = outputs.get("net_out")
@@ -139,7 +140,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
                 class_id_pred=class_id_pred,
                 class_id_conf=confidence_pred,
             )
-            panels.append(dataset.convert_img_from_numpy_to_tensor_uint8(img_np))
+            panels.append(convert_img_from_numpy_to_tensor_uint8(img_np))
 
         img_grid = make_grid(panels, nrow=self.nrow)
         experiment.add_image(
