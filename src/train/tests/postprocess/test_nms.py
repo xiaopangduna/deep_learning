@@ -3,11 +3,11 @@ from __future__ import annotations
 import torch
 from ultralytics.utils.ops import non_max_suppression
 
-from lovely_deep_learning.dataset.object_detect import (
+from lovely_deep_learning.postprocess.yolov8 import (
     apply_nms_to_detections,
-    cxcywh_pixels_to_xyxy,
     postprocess_detections,
 )
+from lovely_deep_learning.utils.box import cxcywh_pixels_to_xyxy
 from lovely_deep_learning.nn.head import Detect
 
 

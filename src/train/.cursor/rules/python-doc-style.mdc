@@ -1,5 +1,5 @@
 ---
-description: Python 文件头、文档注释、类方法顺序、logger，以及定版前禁止修改测试
+description: Python 文件头、文档注释、类方法顺序、logger、不保留旧入口，以及定版前禁止修改测试
 globs: "**/*.py"
 alwaysApply: false
 ---
@@ -109,6 +109,10 @@ class Sample:
         # 每个筛选项都要有 name。
         ...
 ```
+
+## 旧入口
+
+不为已经搬走或改名的实现保留旧入口。调用方直接改到新位置。再导出、同名别名和 `__getattr__` 懒加载都算兼容层，会把不用的依赖重新引进来，不要加。
 
 ## 日志
 

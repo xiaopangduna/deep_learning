@@ -8,7 +8,6 @@
 @Desc    :   目标检测数据集。一行图像配一份 YOLO 检测标签。
 """
 
-import importlib
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union, Sequence, Callable, List
 
@@ -29,21 +28,6 @@ from ..utils.image import (
     read_img,
 )
 from .image import ImageDataset
-
-# 旧导入路径。取到这些名字时才加载对应模块，避免读数据集时带上检测头和 NMS。
-_LAZY_EXPORTS = {
-    "apply_nms_to_detections": ("..postprocess.yolov8", "apply_nms_to_detections"),
-    "postprocess_detections": ("..postprocess.yolov8", "postprocess_detections"),
-    "boxes_layout_to_xyxy_numpy": ("..utils.box", "boxes_layout_to_xyxy_numpy"),
-    "cxcywh_pixels_to_xyxy": ("..utils.box", "cxcywh_pixels_to_xyxy"),
-    "iou_xyxy_pair": ("..utils.box", "iou_xyxy_pair"),
-    "metric_pred_item_to_xyxy_cls_score_numpy": (
-        "..utils.box",
-        "metric_pred_item_to_xyxy_cls_score_numpy",
-    ),
-    "xyxy_abs_pixels_to_xywh_norm": ("..utils.box", "xyxy_abs_pixels_to_xywh_norm"),
-    "xyxy_pixels_to_cxcywh": ("..utils.box", "xyxy_pixels_to_cxcywh"),
-}
 
 
 class ObjectDetectDataset(ImageDataset):
@@ -418,15 +402,3 @@ class ObjectDetectDataset(ImageDataset):
             "bboxes_xyxy_abs_tv_transformed": bboxes_tv_transformed,
         }
         return net_in, net_out
-
-
-def __getattr__(name: str):
-    """旧的框运算和 NMS 名字。第一次访问时才导入。"""
-    spec = _LAZY_EXPORTS.get(name)
-    if spec is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module_name, attr = spec
-    module = importlib.import_module(module_name, __package__)
-    value = getattr(module, attr)
-    globals()[name] = value
-    return value
