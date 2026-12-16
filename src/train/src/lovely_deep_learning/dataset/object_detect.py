@@ -8,6 +8,7 @@
 @Desc    :   目标检测数据集。一行图像配一份 YOLO 检测标签。
 """
 
+import importlib
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union, Sequence, Callable, List
 
@@ -16,27 +17,33 @@ import torch
 import cv2
 from torchvision import tv_tensors
 
-from ..postprocess.yolov8 import (
-    apply_nms_to_detections as apply_nms_to_detections,
-    postprocess_detections as postprocess_detections,
-)
 from ..transforms.mosaic import resize_long_side
 from ..utils.batch import prepare_net_in_sample
-from ..utils.box import (
-    boxes_layout_to_xyxy_numpy as boxes_layout_to_xyxy_numpy,
-    cxcywh_pixels_to_xyxy as cxcywh_pixels_to_xyxy,
-    cxcywh_pixels_to_xyxy_numpy,
-    greedy_match_pred_gt_iou,
-    iou_xyxy_pair as iou_xyxy_pair,
-    metric_pred_item_to_xyxy_cls_score_numpy as metric_pred_item_to_xyxy_cls_score_numpy,
-    xyxy_abs_pixels_to_xywh_norm as xyxy_abs_pixels_to_xywh_norm,
-    xyxy_pixels_to_cxcywh as xyxy_pixels_to_cxcywh,
+from ..utils.box import cxcywh_pixels_to_xyxy_numpy
+from ..utils.plot import (
+    draw_label_on_numpy as _draw_label_on_numpy,
+    draw_target_and_predict_label_on_numpy as _draw_target_and_predict_label_on_numpy,
 )
 from ..utils.image import (
     convert_img_from_numpy_to_tensor_uint8,
     read_img,
 )
 from .image import ImageDataset
+
+# 旧导入路径。取到这些名字时才加载对应模块，避免读数据集时带上检测头和 NMS。
+_LAZY_EXPORTS = {
+    "apply_nms_to_detections": ("..postprocess.yolov8", "apply_nms_to_detections"),
+    "postprocess_detections": ("..postprocess.yolov8", "postprocess_detections"),
+    "boxes_layout_to_xyxy_numpy": ("..utils.box", "boxes_layout_to_xyxy_numpy"),
+    "cxcywh_pixels_to_xyxy": ("..utils.box", "cxcywh_pixels_to_xyxy"),
+    "iou_xyxy_pair": ("..utils.box", "iou_xyxy_pair"),
+    "metric_pred_item_to_xyxy_cls_score_numpy": (
+        "..utils.box",
+        "metric_pred_item_to_xyxy_cls_score_numpy",
+    ),
+    "xyxy_abs_pixels_to_xywh_norm": ("..utils.box", "xyxy_abs_pixels_to_xywh_norm"),
+    "xyxy_pixels_to_cxcywh": ("..utils.box", "xyxy_pixels_to_cxcywh"),
+}
 
 
 class ObjectDetectDataset(ImageDataset):
@@ -328,112 +335,8 @@ class ObjectDetectDataset(ImageDataset):
         scale = np.array([width, height, width, height], dtype=np.float32)
         return cxcywh_pixels_to_xyxy_numpy(np.asarray(bboxes_rel, dtype=np.float32) * scale)
 
-    @staticmethod
-    def draw_target_and_predict_label_on_numpy(
-        image: np.ndarray,
-        bboxes_pred: np.ndarray,
-        classes_pred: np.ndarray,
-        bboxes_gt: np.ndarray,
-        classes_gt: np.ndarray,
-        class_names: Optional[Dict[int, str]] = None,
-        pred_scores: Optional[np.ndarray] = None,
-        match_by_iou: bool = True,
-        iou_match_threshold: float = 0.5,
-        color_match: Tuple[int, int, int] = (80, 240, 120),
-        color_mismatch: Tuple[int, int, int] = (30, 30, 210),
-        color_pred: Tuple[int, int, int] = (0, 140, 255),
-        color_gt: Tuple[int, int, int] = (80, 240, 120),
-        gap_px: int = 3,
-        gap_color: Tuple[int, int, int] = (0, 0, 0),
-        thickness: int = 2,
-        cached_match: Optional[tuple[np.ndarray, np.ndarray]] = None,
-    ) -> np.ndarray:
-        """左边画预测框，右边画真值框，再拼成一张图。
-
-        按类别和 IoU 贪心匹配时，配上的框用 color_match，其余用 color_mismatch。
-        有置信度时，预测框按分数从高到低匹配。不匹配时左右各用一种颜色。
-
-        Args:
-            image: BGR 图像。函数不改这张图。
-            bboxes_pred: 预测框，像素 XYXY。
-            classes_pred: 预测类别。
-            bboxes_gt: 真值框，像素 XYXY。
-            classes_gt: 真值类别。
-            class_names: 类别 id 到名称。
-            pred_scores: 与预测框等长的置信度。
-            match_by_iou: 是否按 IoU 和类别着色。
-            iou_match_threshold: IoU 阈值。
-            color_match: 匹配上的框的颜色。
-            color_mismatch: 没匹配上的框的颜色。
-            color_pred: 不做匹配时左侧的颜色。
-            color_gt: 不做匹配时右侧的颜色。
-            gap_px: 左右图之间的分隔宽度。
-            gap_color: 分隔条颜色。
-            thickness: 线宽。
-            cached_match: 已经算好的匹配结果。有值时不再重算。
-
-        Returns:
-            左右拼接后的 BGR 图像。右侧尺寸不同时先缩放到与左侧一致。
-        """
-        left = image.copy()
-        right = image.copy()
-        bboxes_pred = np.asarray(bboxes_pred, dtype=np.float32).reshape(-1, 4)
-        classes_pred = np.asarray(classes_pred).reshape(-1)
-        bboxes_gt = np.asarray(bboxes_gt, dtype=np.float32).reshape(-1, 4)
-        classes_gt = np.asarray(classes_gt).reshape(-1)
-        n_p, n_g = bboxes_pred.shape[0], bboxes_gt.shape[0]
-
-        if match_by_iou:
-            ObjectDetectDataset._paint_iou_sides(
-                left, right, bboxes_pred, classes_pred, bboxes_gt, classes_gt,
-                n_p, n_g, class_names, pred_scores, iou_match_threshold,
-                color_match, color_mismatch, color_pred, color_gt, thickness, cached_match,
-            )
-        else:
-            ObjectDetectDataset._paint_plain_sides(
-                left, right, bboxes_pred, classes_pred, bboxes_gt, classes_gt,
-                class_names, pred_scores, color_pred, color_gt, thickness,
-            )
-        return ObjectDetectDataset._join_side_by_side(left, right, gap_px, gap_color)
-
-    @staticmethod
-    def draw_label_on_numpy(
-        image: np.ndarray,
-        bboxes: np.ndarray,
-        classes: np.ndarray,
-        class_names: Optional[Dict[int, str]] = None,
-        colors: Optional[List[Tuple[int, int, int]]] = [(0, 255, 0)],
-        thickness: int = 2,
-        scores: Optional[np.ndarray] = None,
-        box_colors: Optional[np.ndarray] = None,
-    ) -> np.ndarray:
-        """在图像上画像素 XYXY 框和类别文字。
-
-        Args:
-            image: BGR 图像。函数会直接改这张图。
-            bboxes: 每行是 x1、y1、x2、y2，单位是像素。
-            classes: 与框一一对应的类别 id。
-            class_names: 类别 id 到名称。空则用类别数字。
-            colors: BGR 颜色。多于一种时按类别轮换。
-            thickness: 线宽。
-            scores: 与框一一对应的置信度，写在名称后面。
-            box_colors: 逐框 BGR。有值时优先于 colors。
-
-        Returns:
-            画完的图像，就是传入的那一张。
-        """
-        h_img, w_img = image.shape[:2]
-
-        if colors is None:
-            colors = [(0, 255, 0)]
-
-        for i, (bbox, cls_id) in enumerate(zip(bboxes, classes)):
-            ObjectDetectDataset._draw_one_xyxy(
-                image, bbox, cls_id, i, class_names, colors, thickness, scores, box_colors,
-                h_img, w_img,
-            )
-        return image
-
+    draw_target_and_predict_label_on_numpy = staticmethod(_draw_target_and_predict_label_on_numpy)
+    draw_label_on_numpy = staticmethod(_draw_label_on_numpy)
 
     def _item_without_label(self, img_path: str):
         """没有标签时只返回图像。"""
@@ -517,135 +420,13 @@ class ObjectDetectDataset(ImageDataset):
         return net_in, net_out
 
 
-    @staticmethod
-    def _paint_iou_sides(
-        left,
-        right,
-        bboxes_pred,
-        classes_pred,
-        bboxes_gt,
-        classes_gt,
-        n_p,
-        n_g,
-        class_names,
-        pred_scores,
-        iou_match_threshold,
-        color_match,
-        color_mismatch,
-        color_pred,
-        color_gt,
-        thickness,
-        cached_match,
-    ):
-        """按 IoU 匹配结果把预测画在左侧、真值画在右侧。"""
-        pred_colors, gt_colors = ObjectDetectDataset._iou_box_colors(
-            bboxes_pred, classes_pred, bboxes_gt, classes_gt, n_p, n_g,
-            pred_scores, iou_match_threshold, color_match, color_mismatch, cached_match,
-        )
-        ObjectDetectDataset.draw_label_on_numpy(
-            left,
-            bboxes_pred,
-            classes_pred,
-            class_names=class_names,
-            colors=[color_pred],
-            thickness=thickness,
-            scores=pred_scores,
-            box_colors=pred_colors,
-        )
-        ObjectDetectDataset.draw_label_on_numpy(
-            right,
-            bboxes_gt,
-            classes_gt,
-            class_names=class_names,
-            colors=[color_gt],
-            thickness=thickness,
-            scores=None,
-            box_colors=gt_colors,
-        )
-
-    @staticmethod
-    def _iou_box_colors(
-        bboxes_pred, classes_pred, bboxes_gt, classes_gt, n_p, n_g,
-        pred_scores, iou_match_threshold, color_match, color_mismatch, cached_match,
-    ):
-        """按 IoU 匹配结果给出预测框和真值框的颜色。"""
-        if cached_match is not None:
-            pred_ok, gt_ok = cached_match
-        else:
-            pred_order = None
-            if pred_scores is not None and n_p > 0:
-                pred_order = np.argsort(-np.asarray(pred_scores, dtype=np.float32))
-            pred_ok, gt_ok = greedy_match_pred_gt_iou(
-                bboxes_pred, classes_pred, bboxes_gt, classes_gt,
-                float(iou_match_threshold), pred_order=pred_order,
-            )
-        cm = np.array(color_match, dtype=np.uint8)
-        mismatch = np.array(color_mismatch, dtype=np.uint8)
-        pred_colors = np.tile(mismatch, (max(n_p, 1), 1))[:n_p] if n_p else np.zeros((0, 3), dtype=np.uint8)
-        gt_colors = np.tile(mismatch, (max(n_g, 1), 1))[:n_g] if n_g else np.zeros((0, 3), dtype=np.uint8)
-        if n_p:
-            pred_colors[pred_ok] = cm
-        if n_g:
-            gt_colors[gt_ok] = cm
-        return pred_colors, gt_colors
-
-    @staticmethod
-    def _paint_plain_sides(
-        left, right, bboxes_pred, classes_pred, bboxes_gt, classes_gt,
-        class_names, pred_scores, color_pred, color_gt, thickness,
-    ):
-        """不按匹配结果着色，左侧画预测，右侧画真值。"""
-        ObjectDetectDataset.draw_label_on_numpy(
-            left, bboxes_pred, classes_pred, class_names=class_names,
-            colors=[color_pred], thickness=thickness, scores=pred_scores,
-        )
-        ObjectDetectDataset.draw_label_on_numpy(
-            right, bboxes_gt, classes_gt, class_names=class_names,
-            colors=[color_gt], thickness=thickness, scores=None,
-        )
-
-    @staticmethod
-    def _join_side_by_side(left, right, gap_px, gap_color):
-        """左右拼图。右侧尺寸不同时先缩放到左侧。"""
-        h, wl = left.shape[:2]
-        hr, wr = right.shape[:2]
-        if (h, wl) != (hr, wr):
-            right = cv2.resize(right, (wl, h), interpolation=cv2.INTER_LINEAR)
-        sep = np.full((h, max(gap_px, 0), 3), np.asarray(gap_color, dtype=np.uint8), dtype=np.uint8)
-        return np.hstack([left, sep, right])
-
-
-    @staticmethod
-    def _draw_one_xyxy(
-        image, bbox, cls_id, i, class_names, colors, thickness, scores, box_colors, h_img, w_img,
-    ):
-        """在图上画一个像素 XYXY 框和类别文字。"""
-        x1, y1, x2, y2 = (float(bbox[j]) for j in range(4))
-        x1 = int(round(max(0, min(x1, w_img - 1))))
-        x2 = int(round(max(0, min(x2, w_img - 1))))
-        y1 = int(round(max(0, min(y1, h_img - 1))))
-        y2 = int(round(max(0, min(y2, h_img - 1))))
-        if x2 < x1:
-            x1, x2 = x2, x1
-        if y2 < y1:
-            y1, y2 = y2, y1
-        if box_colors is not None and i < box_colors.shape[0]:
-            color = (int(box_colors[i, 0]), int(box_colors[i, 1]), int(box_colors[i, 2]))
-        elif len(colors) > 1:
-            color = colors[cls_id % len(colors)]
-        else:
-            color = colors[0]
-        cv2.rectangle(image, (x1, y1), (x2, y2), color, thickness)
-        label = f"Class: {cls_id}"
-        if class_names and cls_id in class_names:
-            label = class_names[cls_id]
-        if scores is not None and i < len(scores):
-            label = f"{label} {float(scores[i]):.2f}"
-        font = cv2.FONT_HERSHEY_SIMPLEX
-        font_scale = 0.6
-        text_size = cv2.getTextSize(label, font, font_scale, 1)[0]
-        cv2.rectangle(image, (x1, y1 - text_size[1] - 10), (x1 + text_size[0], y1), color, -1)
-        # 浅色底用深字，深色底用浅字。
-        luminance = 0.114 * float(color[0]) + 0.587 * float(color[1]) + 0.299 * float(color[2])
-        text_color = (20, 20, 20) if luminance >= 150 else (245, 245, 245)
-        cv2.putText(image, label, (x1, y1 - 5), font, font_scale, text_color, 1, cv2.LINE_AA)
+def __getattr__(name: str):
+    """旧的框运算和 NMS 名字。第一次访问时才导入。"""
+    spec = _LAZY_EXPORTS.get(name)
+    if spec is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr = spec
+    module = importlib.import_module(module_name, __package__)
+    value = getattr(module, attr)
+    globals()[name] = value
+    return value
