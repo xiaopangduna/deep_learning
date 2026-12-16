@@ -33,7 +33,7 @@ from lovely_deep_learning.utils.image import (
     crop_cxcywh,
     read_img,
 )
-from lovely_deep_learning.dataset.box_crop_distribution import box_keep_masks
+from lovely_deep_learning.utils.box_crop_distribution import box_keep_masks
 from lovely_deep_learning.transforms.letterbox import LetterBox
 
 ROOT = Path(__file__).resolve().parents[1]

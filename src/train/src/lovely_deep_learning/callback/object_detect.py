@@ -23,7 +23,7 @@ import torch
 from torchvision.utils import make_grid
 
 from .sample_batch import TrainValSamplePicker
-from ..dataset.batch import stack_batch_images
+from ..utils.batch import stack_batch_images
 from ..dataset.object_detect import (
     ObjectDetectDataset,
     boxes_layout_to_xyxy_numpy,

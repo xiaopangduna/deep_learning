@@ -5,7 +5,7 @@ import random
 import numpy as np
 import torch
 
-from lovely_deep_learning.dataset.batch import model_float_images
+from lovely_deep_learning.utils.batch import model_float_images
 from lovely_deep_learning.dataset.object_detect import ObjectDetectDataset
 from lovely_deep_learning.transforms.yolo_aug import random_affine
 

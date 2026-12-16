@@ -48,7 +48,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
-from lovely_deep_learning.dataset.sample_filter import parse_class_groups
+from lovely_deep_learning.utils.sample_filter import parse_class_groups
 
 ROOT = Path(__file__).resolve().parents[1]
 EYE_TAG_PREFIX = "eye_open_"
@@ -445,7 +445,7 @@ def run_inference(
     batch_size: int,
     num_workers: int,
 ) -> dict[str, tuple[int, float]]:
-    from lovely_deep_learning.dataset.batch import stack_batch_images
+    from lovely_deep_learning.utils.batch import stack_batch_images
     from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
 
     collate = ImageClassifierDataset.get_collate_fn_for_dataloader()

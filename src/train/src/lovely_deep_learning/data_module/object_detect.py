@@ -6,7 +6,7 @@ from torch.utils.data import DataLoader
 
 from .base import BaseDataModule
 from ..dataset.object_detect import ObjectDetectDataset
-from ..dataset.sample_filter import load_map_class_id_to_class_name_from_csv
+from ..utils.sample_filter import load_map_class_id_to_class_name_from_csv
 
 
 class ObjectDetectDataModule(BaseDataModule):

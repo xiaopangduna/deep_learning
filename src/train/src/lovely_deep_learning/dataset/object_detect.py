@@ -19,8 +19,8 @@ from torchvision import tv_tensors
 from torchvision.ops import batched_nms
 from ultralytics.utils.ops import non_max_suppression
 
+from ..utils.batch import prepare_net_in_sample
 from .base import BaseDataset
-from .batch import prepare_net_in_sample
 from ..nn.head import Detect
 from ..transforms.mosaic import resize_long_side
 from ..utils.image import (

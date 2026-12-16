@@ -19,10 +19,9 @@ import torch
 from torchvision import tv_tensors
 
 from ..utils import image as image_ops
+from ..utils.batch import collate_net_in_tuple
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8, image_file_wh, read_bgr
-from .base import BaseDataset
-from .batch import collate_net_in_tuple
-from .sample_filter import (
+from ..utils.sample_filter import (
     filter_box_geometry,
     filter_class_groups,
     normalize_class_name_map,
@@ -30,6 +29,7 @@ from .sample_filter import (
     parse_class_groups,
     require_merged_samples,
 )
+from .base import BaseDataset
 
 logger = logging.getLogger(__name__)
 

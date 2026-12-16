@@ -8,7 +8,7 @@ from lightning.pytorch.cli import instantiate_class
 import torch
 from torch.optim.lr_scheduler import LRScheduler
 
-from lovely_deep_learning.dataset.batch import model_float_images, stack_batch_images
+from lovely_deep_learning.utils.batch import model_float_images, stack_batch_images
 from lovely_deep_learning.model.structure_net import StructureNet
 
 
@@ -89,7 +89,7 @@ class BaseModule(pl.LightningModule):
     ``optimizer``、``lr_scheduler``、``criterion``、``postprocess``、``metrics``；
     在 ``__init__`` 中校验非空并挂到 ``self.*``。
 
-    **Batch 约定**（与 ``dataset.batch.collate_net_in_tuple`` 对齐）::
+    **Batch 约定**（与 ``utils.batch.collate_net_in_tuple`` 对齐）::
 
         net_in:  tuple[dict]   # 每样本含 img_path / img_tv_transformed / img 等
         net_out: dict | tuple  # 分类为 batched dict；检测为 tuple[dict]（变长 GT）

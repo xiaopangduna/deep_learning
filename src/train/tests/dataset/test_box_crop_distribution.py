@@ -11,7 +11,7 @@ import pytest
 
 from lovely_deep_learning.data_module.image_classifier import ImageClassifierFromDetectBoxDataModule
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
-from lovely_deep_learning.dataset.box_crop_distribution import (
+from lovely_deep_learning.utils.box_crop_distribution import (
     _short_side_bins,
     assemble_distribution,
     box_keep_masks,

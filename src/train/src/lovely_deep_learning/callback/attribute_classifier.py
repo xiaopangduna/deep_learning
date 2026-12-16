@@ -31,7 +31,7 @@ from torchvision.utils import make_grid
 
 from .sample_batch import TrainValSamplePicker
 from ..dataset.base import BaseDataset
-from ..dataset.batch import model_float_images, stack_batch_images
+from ..utils.batch import model_float_images, stack_batch_images
 from ..dataset.image_classifier import ImageClassifierDataset
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8
 
