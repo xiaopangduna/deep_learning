@@ -177,6 +177,9 @@ class COCO8DataModule(ObjectDetectDataModule):
         map_class_id_to_class_name=None,
         norm_mean=None,
         norm_std=None,
+        mosaic: float = 0.0,
+        mosaic_size: int = 640,
+        channels: int = 3,
         dataset_dir: str = "datasets/COCO8/coco8",
         download_url: str | None = None,
     ):
@@ -193,6 +196,8 @@ class COCO8DataModule(ObjectDetectDataModule):
             各 ``DataLoader`` 批量与 worker 数。
         key_map, predict_key_map, map_class_id_to_class_name, norm_mean, norm_std
             目标检测 DataModule 与 Dataset 共用配置；语义见 ``ObjectDetectDataModule``。
+        mosaic, mosaic_size, channels
+            训练集拼图概率、拼图长边和读图通道。语义见 ``ObjectDetectDataModule``。
         dataset_dir : str or pathlib.Path
             COCO8 解压后的根目录（含 ``images/``、``labels/``）。zip 下载至其父目录并解压到该父目录下。
         download_url
@@ -204,6 +209,9 @@ class COCO8DataModule(ObjectDetectDataModule):
             map_class_id_to_class_name=map_class_id_to_class_name,
             norm_mean=norm_mean,
             norm_std=norm_std,
+            mosaic=mosaic,
+            mosaic_size=mosaic_size,
+            channels=channels,
             train_csv_paths=train_csv_paths,
             val_csv_paths=val_csv_paths,
             test_csv_paths=test_csv_paths,
@@ -899,6 +907,9 @@ class COCODataModule(ObjectDetectDataModule):
         map_class_id_to_class_name=None,
         norm_mean=None,
         norm_std=None,
+        mosaic: float = 0.0,
+        mosaic_size: int = 640,
+        channels: int = 3,
         dataset_dir: str = "datasets/COCO/coco",
     ):
         """
@@ -914,6 +925,8 @@ class COCODataModule(ObjectDetectDataModule):
             各 ``DataLoader`` 批量与 worker 数。
         key_map, predict_key_map, map_class_id_to_class_name, norm_mean, norm_std
             目标检测 DataModule 与 Dataset 共用配置；语义见 ``ObjectDetectDataModule``。
+        mosaic, mosaic_size, channels
+            训练集拼图概率、拼图长边和读图通道。语义见 ``ObjectDetectDataModule``。
         dataset_dir : str or pathlib.Path
             含压缩包、``images/``、``labels/`` 和 CSV 的目录，默认 ``datasets/COCO/coco``。
         """
@@ -923,6 +936,9 @@ class COCODataModule(ObjectDetectDataModule):
             map_class_id_to_class_name=map_class_id_to_class_name,
             norm_mean=norm_mean,
             norm_std=norm_std,
+            mosaic=mosaic,
+            mosaic_size=mosaic_size,
+            channels=channels,
             train_csv_paths=train_csv_paths,
             val_csv_paths=val_csv_paths,
             test_csv_paths=test_csv_paths,

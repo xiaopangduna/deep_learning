@@ -26,6 +26,9 @@ class ObjectDetectDataModule(BaseDataModule):
         map_class_id_to_class_name=None,
         norm_mean=None,
         norm_std=None,
+        mosaic: float = 0.0,
+        mosaic_size: int = 640,
+        channels: int = 3,
         **kwargs,
     ):
         """
@@ -42,10 +45,16 @@ class ObjectDetectDataModule(BaseDataModule):
             ``prepare_data`` 生成）。构造后、``setup`` 前请勿依赖 ``map_class_id_to_class_name``。
         norm_mean, norm_std
             与训练时 Normalize 一致的均值、方差，用于 tensor→numpy 可视化时的反标准化。
+        mosaic
+            训练集拼图概率，0 到 1。验证、测试、预测固定为 0。
+        mosaic_size
+            拼图前每张图的长边。只在 ``mosaic > 0`` 时使用。
+        channels
+            训练集读图通道数，1 或 3。验证变换仍在自己的 ``bind`` 里设置通道。
         **kwargs
             交给 ``BaseDataModule.__init__``（各阶段 ``*_csv_paths``、``transform_*``、
-            ``batch_size``、``num_workers`` 等）。跨图训练增强放在 ``transform_train``
-            （``YOLOv8TrainAugment``），由 Dataset 在构造时 ``bind``。
+            ``batch_size``、``num_workers`` 等）。拼图在训练集 Dataset 内完成，
+            ``transform_train`` 只处理拼完后的一张图。
         """
         super().__init__(**kwargs)
         self.key_map = key_map
@@ -54,6 +63,9 @@ class ObjectDetectDataModule(BaseDataModule):
         self.map_class_id_to_class_name: dict[int, str] = {}
         self.norm_mean = norm_mean
         self.norm_std = norm_std
+        self.mosaic = float(mosaic)
+        self.mosaic_size = int(mosaic_size)
+        self.channels = int(channels)
 
     def setup(self, stage=None):
         """按 Lightning ``stage`` 创建对应 Dataset；``stage is None`` 时构建全部阶段所用数据集。
@@ -74,6 +86,9 @@ class ObjectDetectDataModule(BaseDataModule):
                 norm_mean=self.norm_mean,
                 norm_std=self.norm_std,
                 batch_size=self.batch_size,
+                mosaic=self.mosaic,
+                mosaic_size=self.mosaic_size,
+                channels=self.channels,
             )
             self.val_dataset = ObjectDetectDataset(
                 self.val_csv_paths,

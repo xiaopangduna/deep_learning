@@ -8,6 +8,7 @@
 @Desc    :   目标检测数据集。一行图像配一份 YOLO 检测标签。
 """
 
+import random
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union, Sequence, Callable, List
 
@@ -16,7 +17,7 @@ import torch
 import cv2
 from torchvision import tv_tensors
 
-from ..transforms.mosaic import resize_long_side
+from ..transforms.mosaic import mosaic4, resize_long_side
 from ..utils.batch import prepare_net_in_sample
 from ..utils.box import cxcywh_pixels_to_xyxy_numpy
 from ..utils.plot import (
@@ -33,7 +34,7 @@ from .image import ImageDataset
 class ObjectDetectDataset(ImageDataset):
     """一行图像配一份 YOLO 检测标签，返回 (net_in, net_out)。
 
-    没有标签列时只返回图像。训练变换可以先把标签和缩放图缓存在数据集上。
+    没有标签列时只返回图像。``mosaic`` 大于 0 时，按这个概率把四张图拼成一张，再交给单样本变换。
 
     Methods:
         __getitem__: 按下标取一张图和检测框。
@@ -49,6 +50,8 @@ class ObjectDetectDataset(ImageDataset):
     Attributes:
         map_class_id_to_class_name: 绘图用的类别 id 到名称。
         batch_size: 用来估算训练图像缓冲能放多少张。
+        mosaic: 拼图概率，0 到 1。0 表示不拼图。
+        mosaic_size: 拼图前每张图的长边，画布边长是它的两倍。
         image_channels: 读图通道数。1 为灰度，否则为彩色。
         ims: 训练缓冲里的缩放图。未缓存的位置为 None。
         buffer: 缓冲中的样本下标。超出 max_buffer 时丢掉最早的一张。
@@ -59,6 +62,7 @@ class ObjectDetectDataset(ImageDataset):
         没有 object_label_path 列时不读标签。
         load_raw 须在 prepare_train_cache 之后调用。
         标签是 YOLO txt 的归一化中心宽高。路径为空、文件不存在或文件为空时当作没有目标。
+        ``mosaic`` 只在变换不自己读数据集时生效。验证变换自己读图，不要把概率设成大于 0。
     """
 
     def __init__(
@@ -71,6 +75,9 @@ class ObjectDetectDataset(ImageDataset):
         norm_mean: Optional[List[float]] = None,
         norm_std: Optional[List[float]] = None,
         batch_size: int = 16,
+        mosaic: float = 0.0,
+        mosaic_size: int = 640,
+        channels: int = 3,
     ):
         """读入图像表，有标签列时记下标签路径。
 
@@ -82,12 +89,17 @@ class ObjectDetectDataset(ImageDataset):
             norm_mean: 可视化反归一化用的均值。None 表示不按均值方差还原。
             norm_std: 与 norm_mean 对应的方差。
             batch_size: 训练图像缓冲按 batch 的倍数估算容量。
+            mosaic: 拼图概率，须在 0 到 1 之间。
+            mosaic_size: 拼图前每张图的长边像素。
+            channels: 读图通道数，1 或 3。
 
         Raises:
             FileNotFoundError: CSV 不存在。
             ValueError: csv_paths 为空。
             ValueError: 表头重复。
             ValueError: key_map 指向的表头不存在。
+            ValueError: mosaic 不在 0 到 1 之间。
+            ValueError: channels 不是 1 或 3。
         """
         super().__init__(
             csv_paths=csv_paths,
@@ -96,9 +108,15 @@ class ObjectDetectDataset(ImageDataset):
             norm_mean=norm_mean,
             norm_std=norm_std,
         )
+        if not 0.0 <= float(mosaic) <= 1.0:
+            raise ValueError(f"mosaic 须在 0 到 1 之间，当前 {mosaic}")
+        if int(channels) not in (1, 3):
+            raise ValueError(f"channels 须为 1 或 3，当前 {channels}")
         self.map_class_id_to_class_name = map_class_id_to_class_name
         self.batch_size = int(batch_size)
-        self.image_channels = 3
+        self.mosaic = float(mosaic)
+        self.mosaic_size = int(mosaic_size)
+        self.image_channels = int(channels)
         self._has_label = "object_label_path" in self.sample_path_table.columns
         self._img_paths: list[str] | None = None
         self._labels: list[tuple[np.ndarray, np.ndarray]] | None = None
@@ -107,8 +125,11 @@ class ObjectDetectDataset(ImageDataset):
         self.buffer: list[int] = []
         self.max_buffer = 0
         self._cache_imgsz = 0
-        if self.transform is not None and getattr(self.transform, "reads_dataset", False):
+        reads_dataset = self.transform is not None and getattr(self.transform, "reads_dataset", False)
+        if reads_dataset:
             self.transform.bind(self)
+        elif self.mosaic > 0.0:
+            self.prepare_train_cache(self.mosaic_size)
 
     def __getitem__(self, index: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """按下标取一张图和检测框。
@@ -125,6 +146,8 @@ class ObjectDetectDataset(ImageDataset):
             return self._item_without_label(img_path)
         if self.transform is not None and getattr(self.transform, "reads_dataset", False):
             return self._item_from_bound_transform(index)
+        if self.mosaic > 0.0 and random.random() < self.mosaic:
+            return self._item_mosaic(index)
         return self._item_from_disk(index, img_path)
 
     def prepare_label_cache(self) -> None:
@@ -338,15 +361,28 @@ class ObjectDetectDataset(ImageDataset):
         }
         return net_in, net_out
 
+    def _item_mosaic(self, index: int):
+        """抽四张原始图拼成一张，再交给单样本 transform。"""
+        n = max(len(self), 1)
+        indices = [index] + [random.randint(0, n - 1) for _ in range(3)]
+        images: list[np.ndarray] = []
+        boxes_list: list[np.ndarray] = []
+        cls_list: list[np.ndarray] = []
+        for j in indices:
+            im, _hw, cls_j, xyxy_j = self.load_raw(j)
+            images.append(im)
+            boxes_list.append(xyxy_j)
+            cls_list.append(cls_j)
+        canvas, xyxy, cls = mosaic4(images, boxes_list, cls_list, imgsz=self.mosaic_size)
+        hw = (int(canvas.shape[0]), int(canvas.shape[1]))
+        rel = ObjectDetectDataset._cxcywh_rel_from_xyxy(xyxy, hw)
+        img_path = str(self.sample_path_table["img_path"].iloc[index])
+        return self._finish_item(img_path, hw, canvas, cls, rel, xyxy)
+
     def _item_from_disk(self, index: int, img_path: str):
         """从磁盘读图和 YOLO 标签，再交给 transform。"""
-        img_np, img_shape = read_img(img_path, None)
-        img_tv = tv_tensors.Image(
-            convert_img_from_numpy_to_tensor_uint8(img_np)
-        )
-        object_label_path = str(
-            self.sample_path_table["object_label_path"].iloc[index]
-        )
+        img_np, img_shape = self._read_bgr(img_path)
+        object_label_path = str(self.sample_path_table["object_label_path"].iloc[index])
         cls, bboxes_cxcywh_rel = ObjectDetectDataset.read_yolo_detection_labels(
             object_label_path
         )
@@ -355,32 +391,79 @@ class ObjectDetectDataset(ImageDataset):
                 bboxes_cxcywh_rel, img_shape
             )
         )
-        cls_tensor = torch.from_numpy(cls)
-        bboxes_tv = tv_tensors.BoundingBoxes(
-            torch.from_numpy(bboxes_abs_xyxy.astype(np.float32, copy=False)),
-            format="XYXY",
-            canvas_size=(img_shape[0], img_shape[1]),
+        return self._finish_item(
+            img_path, img_shape, img_np, cls, bboxes_cxcywh_rel, bboxes_abs_xyxy
         )
 
+    def _finish_item(
+        self,
+        img_path: str,
+        img_shape: tuple,
+        img_np: np.ndarray,
+        cls: np.ndarray,
+        rel: np.ndarray,
+        xyxy: np.ndarray,
+    ):
+        """把 BGR 图和像素框交给 transform，装成 (net_in, net_out)。"""
+        img_tv = ObjectDetectDataset._bgr_to_image(img_np)
+        cls_tensor = torch.from_numpy(np.asarray(cls, dtype=np.int32))
+        bboxes_tv = tv_tensors.BoundingBoxes(
+            torch.from_numpy(np.asarray(xyxy, dtype=np.float32)),
+            format="XYXY",
+            canvas_size=(int(img_shape[0]), int(img_shape[1])),
+        )
+        target = {"cls": cls_tensor, "bboxes": bboxes_tv}
+        if self.transform:
+            img_tv, t = self.transform(img_tv, target)
+            cls_tensor = t["cls"]
+            bboxes_tv = t["bboxes"]
         net_in: Dict[str, Any] = {
             "img_path": img_path,
             "img_shape": img_shape,
+            "img_tv_transformed": img_tv,
         }
-        target = {"cls": cls_tensor, "bboxes": bboxes_tv}
-        if self.transform:
-            img_tv_transformed, t = self.transform(img_tv, target)
-            cls_tensor_transformed = t["cls"]
-            bboxes_tv_transformed = t["bboxes"]
-        else:
-            img_tv_transformed = img_tv
-            cls_tensor_transformed = cls_tensor
-            bboxes_tv_transformed = bboxes_tv
-
-        net_in["img_tv_transformed"] = img_tv_transformed
         net_out = {
             "cls_np": cls,
-            "bboxes_cxcywh_rel_np": bboxes_cxcywh_rel,
-            "cls_tv_transformed": cls_tensor_transformed,
-            "bboxes_xyxy_abs_tv_transformed": bboxes_tv_transformed,
+            "bboxes_cxcywh_rel_np": rel,
+            "cls_tv_transformed": cls_tensor,
+            "bboxes_xyxy_abs_tv_transformed": bboxes_tv,
         }
         return net_in, net_out
+
+    def _read_bgr(self, img_path: str) -> tuple[np.ndarray, tuple]:
+        """按 image_channels 读一张 BGR 或单通道图。"""
+        if int(self.image_channels) == 1:
+            img = cv2.imread(img_path, cv2.IMREAD_GRAYSCALE)
+            if img is None:
+                raise FileNotFoundError(img_path)
+            gray = img[:, :, None]
+            return gray, gray.shape
+        return read_img(img_path, None)
+
+    @staticmethod
+    def _bgr_to_image(img: np.ndarray) -> tv_tensors.Image:
+        """BGR 或单通道 uint8 转成 RGB 或单通道 Image。"""
+        if img.ndim == 2:
+            img = img[:, :, None]
+        if int(img.shape[-1]) == 1:
+            chw = np.ascontiguousarray(img.transpose(2, 0, 1))
+            return tv_tensors.Image(torch.from_numpy(chw))
+        return tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(img))
+
+    @staticmethod
+    def _cxcywh_rel_from_xyxy(xyxy: np.ndarray, hw: tuple[int, int]) -> np.ndarray:
+        """像素 XYXY 转成相对画布的中心宽高。"""
+        boxes = np.asarray(xyxy, dtype=np.float32).reshape(-1, 4)
+        if boxes.size == 0:
+            return np.zeros((0, 4), dtype=np.float32)
+        height, width = float(hw[0]), float(hw[1])
+        x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
+        return np.stack(
+            (
+                (x1 + x2) / 2.0 / width,
+                (y1 + y2) / 2.0 / height,
+                (x2 - x1) / width,
+                (y2 - y1) / height,
+            ),
+            axis=1,
+        ).astype(np.float32)

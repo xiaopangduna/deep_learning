@@ -5,7 +5,7 @@
 # momentum 0.9，warmup_bias_lr 运行时为 0。验证 batch 是训练 batch 的 2 倍。
 # best 按 fitness = 0.1*mAP50 + 0.9*mAP50-95。
 # 跑满 300 轮，第 215 轮 mAP50-95=0.79583 最高；一轮大约 205 秒。
-# close_mosaic=10 从第 290 轮关掉 mosaic，最高点在这之前，增强里 mosaic 保持 1.0。
+# 拼图概率写在 data.mosaic，训练全程为 1.0。仿射、HSV、翻转不在这条配置里。
 # 预训练 yolov8n.pt 是 3 通道、nc=80。这里输入是 1 通道，nc=2 时 cv3 中间通道是 64
 # 而不是 80，形状对不上的层不会载入。
 #
@@ -80,19 +80,17 @@ data:
     batch_size: 64
     val_batch_size: 128
     num_workers: 16
+    # mosaic 是拼图概率。拼图在训练集 Dataset 内完成，下面的变换只处理拼完的一张图。
+    mosaic: 1.0
+    mosaic_size: 640
+    channels: 1
     transform_train:
-      class_path: lovely_deep_learning.transforms.yolov8_train.YOLOv8TrainAugment
+      class_path: torchvision.transforms.v2.Compose
       init_args:
-        mosaic_prob: 1.0
-        mosaic_size: 640
-        degrees: 0.0
-        translate: 0.1
-        scale: 0.5
-        hsv_h: 0.015
-        hsv_s: 0.7
-        hsv_v: 0.4
-        fliplr: 0.5
-        channels: 1
+        transforms:
+          - class_path: torchvision.transforms.v2.Resize
+            init_args:
+              size: [640, 640]
     transform_val:
       class_path: lovely_deep_learning.transforms.yolov8_val.YOLOv8ValAugment
       init_args:
