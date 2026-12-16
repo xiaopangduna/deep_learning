@@ -31,7 +31,7 @@ from ultralytics.utils import DEFAULT_CFG
 from ultralytics.utils.metrics import bbox_iou
 from ultralytics.utils.tal import TaskAlignedAssigner, bbox2dist
 
-from ..dataset.object_detect import xyxy_abs_pixels_to_xywh_norm
+from ..utils.box import xyxy_abs_pixels_to_xywh_norm
 from ..postprocess.yolov8 import YOLOv8PostProcessor
 
 # 单测与旧名：与 ``YOLOv8PostProcessor.dfl_logits_to_ltrb_b_a4`` 同一实现

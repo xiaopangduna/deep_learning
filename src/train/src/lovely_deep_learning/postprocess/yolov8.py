@@ -6,17 +6,13 @@ from typing import List, Sequence, Tuple
 
 import torch
 import torch.nn as nn
+from torchvision.ops import batched_nms
+from ultralytics.utils.ops import non_max_suppression
 from ultralytics.utils.tal import dist2bbox, make_anchors
 
-from ..dataset.object_detect import postprocess_detections
 from ..nn.block import DFL
-
-
-def _cxcywh_pixels_to_xyxy(boxes: torch.Tensor) -> torch.Tensor:
-    cx, cy, w, h = boxes.unbind(-1)
-    return torch.stack(
-        (cx - w * 0.5, cy - h * 0.5, cx + w * 0.5, cy + h * 0.5), dim=-1
-    )
+from ..nn.head import Detect
+from ..utils.box import cxcywh_pixels_to_xyxy, xyxy_pixels_to_cxcywh
 
 
 def _cxcywh_pixels_to_xywh_tl(boxes: torch.Tensor) -> torch.Tensor:
@@ -25,6 +21,110 @@ def _cxcywh_pixels_to_xywh_tl(boxes: torch.Tensor) -> torch.Tensor:
     x1 = cx - w * 0.5
     y1 = cy - h * 0.5
     return torch.stack((x1, y1, w, h), dim=-1)
+
+
+def apply_nms_to_detections(
+    dets: torch.Tensor, conf_thres: float, nms_iou: float
+) -> torch.Tensor:
+    """按类别做 NMS，并补回固定行数。
+
+    Args:
+        dets: 每行是 cx、cy、w、h、score、cls_id，坐标为像素。
+        conf_thres: 置信度下限。
+        nms_iou: NMS 的 IoU 阈值。
+
+    Returns:
+        与输入同样的行数。每张图前面是保留的框，其余行补零。
+    """
+    batch, rows, _ = dets.shape
+    device, dtype = dets.device, dets.dtype
+    out = torch.zeros(batch, rows, 6, device=device, dtype=dtype)
+    for b in range(batch):
+        row = dets[b]
+        mask = row[:, 4] > conf_thres
+        if not mask.any():
+            continue
+        xywh = row[mask, :4]
+        scores = row[mask, 4]
+        cls_ids = row[mask, 5].long()
+        keep = batched_nms(cxcywh_pixels_to_xyxy(xywh), scores, cls_ids, nms_iou)
+        keep = keep[:rows]
+        if keep.numel() == 0:
+            continue
+        n = keep.numel()
+        out[b, :n, :4] = xywh[keep]
+        out[b, :n, 4] = scores[keep]
+        out[b, :n, 5] = cls_ids[keep].to(dtype=dtype)
+    return out
+
+
+def _official_nms_to_padded_cxcywh(
+    outputs: list[torch.Tensor],
+    *,
+    batch_size: int,
+    max_det: int,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    """把官方 NMS 的 XYXY 列表收成固定行数的像素中心宽高。"""
+    out = torch.zeros(batch_size, max_det, 6, device=device, dtype=dtype)
+    for b, pred in enumerate(outputs):
+        if pred is None or pred.numel() == 0:
+            continue
+        n = min(int(pred.shape[0]), max_det)
+        out[b, :n, :4] = xyxy_pixels_to_cxcywh(pred[:n, :4])
+        out[b, :n, 4] = pred[:n, 4]
+        out[b, :n, 5] = pred[:n, 5]
+    return out
+
+
+def postprocess_detections(
+    raw: torch.Tensor,
+    max_det: int,
+    nc: int,
+    nms: bool,
+    conf_thres: float,
+    nms_iou: float,
+    multi_label: bool = True,
+) -> torch.Tensor:
+    """把检测头输出收成固定行数的像素框。
+
+    Args:
+        raw: 检测头输出，通道在中间。
+        max_det: 每张图最多保留的框数。
+        nc: 类别数。
+        nms: 为真时走官方 NMS，不先做 top-k。为假时只做 top-k。
+        conf_thres: 置信度下限。
+        nms_iou: NMS 的 IoU 阈值。
+        multi_label: 一个框可否同时属于多个类别。
+
+    Returns:
+        每行是像素 cxcywh、置信度、类别 id。
+
+    Note:
+        官方 NMS 的超时上限设得很大。超时后它会跳过当前 batch 后面的图，那些图会变成没有框。
+    """
+    max_det = int(max_det)
+    if not nms:
+        return Detect.postprocess(raw.permute(0, 2, 1), max_det, nc)
+
+    outputs = non_max_suppression(
+        raw,
+        conf_thres=float(conf_thres),
+        iou_thres=float(nms_iou),
+        nc=int(nc),
+        multi_label=bool(multi_label),
+        max_det=max_det,
+        in_place=False,
+        max_time_img=1.0e6,
+    )
+    return _official_nms_to_padded_cxcywh(
+        outputs,
+        batch_size=int(raw.shape[0]),
+        max_det=max_det,
+        device=raw.device,
+        dtype=raw.dtype,
+    )
 
 
 class YOLOv8Decode(nn.Module):
@@ -212,7 +312,7 @@ class YOLOv8PostProcessor(nn.Module):
 
         返回值
             ``Tensor``，形状 ``(B, max_det, 6)``；不足 ``max_det`` 的位置通常为补零行，
-            具体约定见 :func:`~lovely_deep_learning.dataset.object_detect.postprocess_detections`。
+            具体约定见 :func:`~lovely_deep_learning.postprocess.yolov8.postprocess_detections`。
 
         命名说明
             当前名强调 ``StructureNet`` 的 ``tuple`` 包装；若希望与具体网络解耦，可改为侧重
@@ -248,7 +348,7 @@ class YOLOv8PostProcessor(nn.Module):
                 continue
             cxcywh = row[:, :4].float()
             if bf == "xyxy":
-                pred_boxes = _cxcywh_pixels_to_xyxy(cxcywh)
+                pred_boxes = cxcywh_pixels_to_xyxy(cxcywh)
             elif bf in ("cxcywh", "xywh"):
                 pred_boxes = (
                     cxcywh if bf == "cxcywh" else _cxcywh_pixels_to_xywh_tl(cxcywh)

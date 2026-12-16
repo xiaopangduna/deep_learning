@@ -24,8 +24,8 @@ from torchvision.utils import make_grid
 
 from .sample_batch import TrainValSamplePicker
 from ..utils.batch import stack_batch_images
-from ..dataset.object_detect import (
-    ObjectDetectDataset,
+from ..dataset.object_detect import ObjectDetectDataset
+from ..utils.box import (
     boxes_layout_to_xyxy_numpy,
     greedy_match_pred_gt_iou,
     metric_pred_item_to_xyxy_cls_score_numpy,
