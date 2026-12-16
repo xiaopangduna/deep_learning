@@ -5,8 +5,8 @@ import pandas as pd
 from torch.utils.data import DataLoader
 
 from .base import BaseDataModule
-from ..dataset.image_classifier import ImageClassifierDataset
 from ..dataset.object_detect import ObjectDetectDataset
+from ..dataset.sample_filter import load_map_class_id_to_class_name_from_csv
 
 
 class ObjectDetectDataModule(BaseDataModule):
@@ -128,7 +128,7 @@ class ObjectDetectDataModule(BaseDataModule):
                     "map_class_id_to_class_name 指定的 CSV 不存在（须先成功执行 prepare_data 或修正路径）："
                     f" {p}"
                 )
-            return ImageClassifierDataset.load_map_class_id_to_class_name_from_csv(p)
+            return load_map_class_id_to_class_name_from_csv(p)
         raise TypeError(
             "map_class_id_to_class_name 须为 None、dict 或 str（CSV 路径），"
             f"收到 {type(spec)!r}"
@@ -144,7 +144,7 @@ class ObjectDetectDataModule(BaseDataModule):
         if isinstance(spec, str):
             p = Path(spec).expanduser()
             if p.is_file():
-                return ImageClassifierDataset.load_map_class_id_to_class_name_from_csv(p)
+                return load_map_class_id_to_class_name_from_csv(p)
             return {}
         raise TypeError(
             "map_class_id_to_class_name 须为 None、dict 或 str（CSV 路径），"

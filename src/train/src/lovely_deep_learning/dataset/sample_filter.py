@@ -50,20 +50,8 @@ def normalize_class_name_map(class_names: Optional[dict[Any, str]]) -> dict[int,
     return {int(class_id): str(name) for class_id, name in class_names.items()}
 
 
-def parse_class_groups(
-    class_groups: Optional[dict[Any, Any]],
-    *,
-    background_name: str = "background",
-) -> tuple[Optional[dict[int, list[int]]], Optional[int]]:
-    """返回 (分组, background 的训练 id)。
-
-    None 或空字典表示全部训练，背景 id 为 None。
-    值为 background 的键没有原始 id。其余值是原始 class_id 列表。
-    分组键和背景 id 合在一起须为 0..max。原始 id 不能重复，组不能为空。
-    只有背景、没有原始 id 列表时，分组是空字典，表示不保留任何 CSV 类别。
-    """
-    if not class_groups:
-        return None, None
+def _check_class_groups(class_groups: dict[Any, Any], background_name: str) -> None:
+    """检查分组形状、背景项、连续训练 id，以及原始 id 是否重复。"""
     groups: dict[int, list[int]] = {}
     background_id: Optional[int] = None
     for key, members in class_groups.items():
@@ -106,7 +94,40 @@ def parse_class_groups(
                     f"原始 class_id {original_id} 同时出现在组 {seen[original_id]} 和组 {group_id}"
                 )
             seen[original_id] = group_id
+
+
+def _class_groups_from_config(
+    class_groups: dict[Any, Any],
+    background_name: str,
+) -> tuple[dict[int, list[int]], Optional[int]]:
+    """把已经检查过的 class_groups 收成 (分组, 背景训练 id)。"""
+    groups: dict[int, list[int]] = {}
+    background_id: Optional[int] = None
+    for key, members in class_groups.items():
+        group_id = int(key)
+        if members == background_name:
+            background_id = group_id
+            continue
+        groups[group_id] = [int(member) for member in members]
     return groups, background_id
+
+
+def parse_class_groups(
+    class_groups: Optional[dict[Any, Any]],
+    *,
+    background_name: str = "background",
+) -> tuple[Optional[dict[int, list[int]]], Optional[int]]:
+    """返回 (分组, background 的训练 id)。
+
+    None 或空字典表示全部训练，背景 id 为 None。
+    值为 background 的键没有原始 id。其余值是原始 class_id 列表。
+    分组键和背景 id 合在一起须为 0..max。原始 id 不能重复，组不能为空。
+    只有背景、没有原始 id 列表时，分组是空字典，表示不保留任何 CSV 类别。
+    """
+    if not class_groups:
+        return None, None
+    _check_class_groups(class_groups, background_name)
+    return _class_groups_from_config(class_groups, background_name)
 
 
 def load_map_class_id_to_class_name_from_csv(path: str | Path) -> dict[int, str]:

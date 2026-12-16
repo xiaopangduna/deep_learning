@@ -2,7 +2,7 @@
 """一行一个框，多列 ``attr_`` 标签。
 
 ``net_out["attr"]`` 是 ``float32`` 向量，顺序与 :attr:`attribute_columns` 一致。
-没有属性列时 ``net_out`` 为空字典。裁剪使用框级分类的 ``crop_cxcywh``：
+没有属性列时 ``net_out`` 为空字典。裁剪使用 ``utils.image.crop_cxcywh``：
 按 ``box_scale`` 外扩，再截回图像内。
 """
 
@@ -19,7 +19,7 @@ from .base import BaseDataset
 from .batch import collate_net_in_tuple
 from .box_crop_distribution import box_keep_masks
 from .image_classifier import ImageClassifierDataset
-from ..utils.image import convert_img_from_numpy_to_tensor_uint8, read_img
+from ..utils.image import convert_img_from_numpy_to_tensor_uint8, crop_cxcywh, read_img
 
 
 class AttributeFromDetectBoxDataset(BaseDataset):
@@ -133,7 +133,7 @@ class AttributeFromDetectBoxDataset(BaseDataset):
         row = self.sample_path_table.iloc[index]
         img_path = str(row["img_path"])
         img_np, img_shape = read_img(img_path, None)
-        crop = ImageClassifierDataset.crop_cxcywh(
+        crop = crop_cxcywh(
             img_np,
             float(row["cx"]),
             float(row["cy"]),

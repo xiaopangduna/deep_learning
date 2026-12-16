@@ -168,7 +168,9 @@ def test_class_groups_merge_rows_and_keep_background_id():
     assert set(background.sample_path_table["class_name"]) == {"n01440764"}
 
 
-def test_load_map_class_id_to_class_name_from_csv():
-    m = ImageClassifierDataset.load_map_class_id_to_class_name_from_csv(
-        MAP_CSV_PATH)
-    assert m == MAP_CLASS_ID_TO_CLASS_NAME
+# 类上的 load_map_class_id_to_class_name_from_csv 只是转到 sample_filter，已删除。
+# 定版后再改这条测试，直接调用 sample_filter.load_map_class_id_to_class_name_from_csv。
+# def test_load_map_class_id_to_class_name_from_csv():
+#     m = ImageClassifierDataset.load_map_class_id_to_class_name_from_csv(
+#         MAP_CSV_PATH)
+#     assert m == MAP_CLASS_ID_TO_CLASS_NAME

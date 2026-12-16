@@ -25,10 +25,9 @@ from .batch import collate_net_in_tuple
 from .sample_filter import (
     filter_box_geometry,
     filter_class_groups,
-    load_map_class_id_to_class_name_from_csv as read_class_name_map,
     normalize_class_name_map,
     normalized_box_mask,
-    parse_class_groups as parse_groups,
+    parse_class_groups,
     require_merged_samples,
 )
 
@@ -243,7 +242,7 @@ class ImageClassifierDataset(BaseDataset):
 
         self.norm_mean = None if norm_mean is None else list(norm_mean)
         self.norm_std = None if norm_std is None else list(norm_std)
-        self.class_groups, self.background_id = parse_groups(class_groups)
+        self.class_groups, self.background_id = parse_class_groups(class_groups)
         self._given_class_names = normalize_class_name_map(map_class_id_to_class_name)
         self.sample_path_table = self._build_table()
         raw = self.sample_path_table
@@ -397,28 +396,6 @@ class ImageClassifierDataset(BaseDataset):
             font_scale=font_scale,
             **extra,
         )
-
-    @staticmethod
-    def load_map_class_id_to_class_name_from_csv(path: Union[str, Path]) -> Dict[int, str]:
-        """读取表头为 class_id, class_name 的 CSV，返回 {int: str}。"""
-        return read_class_name_map(path)
-
-    @staticmethod
-    def parse_class_groups(class_groups: Optional[Dict[Any, Any]]):
-        """返回 (分组, background 的训练 id)。算法在 ``sample_filter.parse_class_groups``。"""
-        return parse_groups(class_groups)
-
-    @staticmethod
-    def crop_cxcywh(
-        img: np.ndarray,
-        cx: float,
-        cy: float,
-        w: float,
-        h: float,
-        box_scale: float,
-    ) -> np.ndarray:
-        """归一化 cxcywh 外扩 box_scale 后裁切。算法在 ``utils.image.crop_cxcywh``。"""
-        return image_ops.crop_cxcywh(img, cx, cy, w, h, box_scale)
 
     def _pack_crop(self, img_path, img_shape, crop, class_name, class_id):
         img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))

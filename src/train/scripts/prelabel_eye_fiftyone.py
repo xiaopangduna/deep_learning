@@ -48,6 +48,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
+from lovely_deep_learning.dataset.sample_filter import parse_class_groups
 
 ROOT = Path(__file__).resolve().parents[1]
 EYE_TAG_PREFIX = "eye_open_"
@@ -74,7 +75,7 @@ def data_init_args(cfg: dict[str, Any]) -> dict[str, Any]:
 
 def parse_class_groups_from_cfg(init_args: dict[str, Any]) -> tuple[dict[int, list[int]] | None, int | None]:
     raw = init_args.get("class_groups")
-    return ImageClassifierDataset.parse_class_groups(raw)
+    return parse_class_groups(raw)
 
 
 def strip_pretrained_weight(model_cfg: dict[str, Any]) -> dict[str, Any]:
