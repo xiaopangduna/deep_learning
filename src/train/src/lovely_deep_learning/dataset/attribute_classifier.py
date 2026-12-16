@@ -20,11 +20,11 @@ from torchvision import tv_tensors
 from ..utils.batch import collate_net_in_tuple
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8, crop_cxcywh, read_img
 from ..utils.sample_filter import filter_box_geometry
-from .base import BaseDataset
+from .image import ImageDataset
 from .image_classifier import ImageClassifierDataset
 
 
-class AttributeFromDetectBoxDataset(BaseDataset):
+class AttributeFromDetectBoxDataset(ImageDataset):
     """按框裁图，并把选中的属性列收成一个 0/1 向量。
 
     一行一个框。裁剪按中心外扩后再截回图像内。
@@ -36,8 +36,6 @@ class AttributeFromDetectBoxDataset(BaseDataset):
         parse_attr_values: 把一行属性读成 0/1 向量。
 
     Attributes:
-        norm_mean: 可视化反归一化用的均值。省略时使用 ImageNet 常数。None 表示跳过。
-        norm_std: 与 norm_mean 对应的方差。None 表示跳过均值方差反归一化。
         box_scale: 裁剪前按中心外扩的倍数。超出图像的部分被截掉。
         min_side_px: 短边小于该像素的框丢掉。0 表示不按短边筛选。
         attribute_columns: 本次使用的属性列。顺序就是向量顺序。
@@ -90,9 +88,13 @@ class AttributeFromDetectBoxDataset(BaseDataset):
         """
         if key_map is None:
             key_map = dict(self.DEFAULT_KEY_MAP)
-        super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
-        self.norm_mean = None if norm_mean is None else list(norm_mean)
-        self.norm_std = None if norm_std is None else list(norm_std)
+        super().__init__(
+            csv_paths=csv_paths,
+            key_map=key_map,
+            transform=transform,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
+        )
         missing = [
             name
             for name in ("cx", "cy", "w", "h", "img_w", "img_h")

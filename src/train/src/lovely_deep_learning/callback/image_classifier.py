@@ -96,7 +96,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         数据契约见 :class:`LogImageClassifierTrainValVisualizationCallback`。
         ``dataset`` 由 :meth:`_try_log_batch` 从 datamodule 注入，使用：
 
-        - :meth:`~lovely_deep_learning.dataset.image_classifier.ImageClassifierDataset.convert_img_from_tensor_to_numpy`
+        - :meth:`~lovely_deep_learning.dataset.image.ImageDataset.convert_img_from_tensor_to_numpy`
         - :meth:`~lovely_deep_learning.dataset.image_classifier.ImageClassifierDataset.draw_target_and_predict_label_on_numpy`
         - :func:`~lovely_deep_learning.utils.image.convert_img_from_numpy_to_tensor_uint8`
         """

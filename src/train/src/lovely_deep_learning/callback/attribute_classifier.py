@@ -32,7 +32,6 @@ from torchvision.utils import make_grid
 from .sample_batch import TrainValSamplePicker
 from ..dataset.base import BaseDataset
 from ..utils.batch import model_float_images, stack_batch_images
-from ..dataset.image_classifier import ImageClassifierDataset
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8
 
 COLOR_TP: tuple[int, int, int] = (0, 170, 0)
@@ -937,7 +936,7 @@ def _parse_batch(dataset, batch, outputs):
 
 
 def _face_bgr(dataset, sample: dict[str, Any]) -> np.ndarray:
-    return ImageClassifierDataset.convert_img_from_tensor_to_numpy(dataset, _sample_image(sample))
+    return dataset.convert_img_from_tensor_to_numpy(_sample_image(sample))
 
 
 def _column_names(dataset, width: int) -> list[str] | None:

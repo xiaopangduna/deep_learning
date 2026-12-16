@@ -20,12 +20,11 @@ from torchvision.ops import batched_nms
 from ultralytics.utils.ops import non_max_suppression
 
 from ..utils.batch import prepare_net_in_sample
-from .base import BaseDataset
+from .image import ImageDataset
 from ..nn.head import Detect
 from ..transforms.mosaic import resize_long_side
 from ..utils.image import (
     convert_img_from_numpy_to_tensor_uint8,
-    convert_img_from_tensor_to_numpy_uint8,
     read_img,
 )
 
@@ -334,7 +333,7 @@ def postprocess_detections(
     )
 
 
-class ObjectDetectDataset(BaseDataset):
+class ObjectDetectDataset(ImageDataset):
     """一行图像配一份 YOLO 检测标签，返回 (net_in, net_out)。
 
     没有标签列时只返回图像。训练变换可以先把标签和缩放图缓存在数据集上。
@@ -350,14 +349,11 @@ class ObjectDetectDataset(BaseDataset):
         convert_bboxes_from_cxcywh_relative_to_xyxy_absolute: 归一化中心宽高转成像素 XYXY。
         convert_cxcywh_relative_to_absolute: 归一化中心宽高转成像素中心宽高。
         convert_cxcywh_to_xyxy_absolute: 像素中心宽高转成像素 XYXY。
-        convert_img_from_tensor_to_numpy: 把张量转成 BGR 数组，供可视化。
         draw_target_and_predict_label_on_numpy: 左边画预测框，右边画真值框。
         draw_label_on_numpy: 在图像上画像素 XYXY 框和类别文字。
 
     Attributes:
         map_class_id_to_class_name: 绘图用的类别 id 到名称。
-        norm_mean: 可视化反归一化用的均值。None 表示不按均值方差还原。
-        norm_std: 与 norm_mean 对应的方差。
         batch_size: 用来估算训练图像缓冲能放多少张。
         image_channels: 读图通道数。1 为灰度，否则为彩色。
         ims: 训练缓冲里的缩放图。未缓存的位置为 None。
@@ -399,10 +395,14 @@ class ObjectDetectDataset(BaseDataset):
             ValueError: 表头重复。
             ValueError: key_map 指向的表头不存在。
         """
-        super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
+        super().__init__(
+            csv_paths=csv_paths,
+            key_map=key_map,
+            transform=transform,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
+        )
         self.map_class_id_to_class_name = map_class_id_to_class_name
-        self.norm_mean = norm_mean
-        self.norm_std = norm_std
         self.batch_size = int(batch_size)
         self.image_channels = 3
         self._has_label = "object_label_path" in self.sample_path_table.columns
@@ -659,36 +659,6 @@ class ObjectDetectDataset(BaseDataset):
         x2 = x_c + bw / 2
         y2 = y_c + bh / 2
         return np.column_stack((x1, y1, x2, y2))
-
-    def convert_img_from_tensor_to_numpy(self, img: torch.Tensor) -> np.ndarray:
-        """把张量转成 BGR 数组，供可视化。
-
-        Args:
-            img: (C, H, W) 张量。
-
-        Returns:
-            BGR uint8 数组。
-
-        Note:
-            值在 [0, 1] 或 [0, 255] 时按该范围还原。否则用 norm_mean、norm_std 反归一化。
-        """
-        img = img.detach().cpu()
-        img_min = img.min().item()
-        img_max = img.max().item()
-        # 按数值范围区分 [0, 1]、[0, 255] 和已经做过均值方差的张量。
-        if img_min >= 0 and img_max <= 1.0:
-            img_clamped = torch.clamp(img, 0, 1)
-        elif img_min >= 0 and img_max <= 255:
-            img_clamped = torch.clamp(img, 0, 255) / 255.0
-        else:
-            if self.norm_mean is not None and self.norm_std is not None:
-                mean = torch.tensor(self.norm_mean).view(3, 1, 1)
-                std = torch.tensor(self.norm_std).view(3, 1, 1)
-                img = img * std + mean
-            img_clamped = torch.clamp(img, 0, 1)
-
-        img_uint8 = (img_clamped * 255).to(torch.uint8)
-        return convert_img_from_tensor_to_numpy_uint8(img_uint8)
 
     @staticmethod
     def draw_target_and_predict_label_on_numpy(

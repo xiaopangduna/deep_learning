@@ -30,6 +30,7 @@ from ..utils.sample_filter import (
     require_merged_samples,
 )
 from .base import BaseDataset
+from .image import ImageDataset
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ _BOX_COLUMNS = ("cx", "cy", "w", "h", "img_w", "img_h")
 _EXAMPLE_LIMIT = 3
 
 
-class ImageClassifierDataset(BaseDataset):
+class ImageClassifierDataset(ImageDataset):
     """一行一个框，返回 (net_in, net_out)。整张图写成 cx=cy=0.5、w=h=1。
 
     建表时先删掉无效行，再按 class_groups 改写类别，然后丢掉无效框或短边过小的框。
@@ -48,13 +49,10 @@ class ImageClassifierDataset(BaseDataset):
         refresh_background: 替换表尾的背景行，正样本行保持不变。
         get_collate_fn_for_dataloader: 把一批样本收成张量。有标签时 class_id 为 long。
         class_name_for_id: 返回绘图用的类别名称。
-        convert_img_from_tensor_to_numpy: 把张量转成 BGR 数组，供可视化。
         draw_target_and_predict_label_on_numpy: 在图像顶部写下真值和预测。
         draw_label_on_numpy: 在指定位置写一行类别文字。
 
     Attributes:
-        norm_mean: 可视化反归一化用的均值。省略时使用 ImageNet 常数。None 表示跳过。
-        norm_std: 与 norm_mean 对应的方差。None 表示跳过均值方差反归一化。
         map_class_id_to_class_name: 绘图用的训练 id 到名称，不参与筛样本。
             有类别列时按筛选结果生成。没有类别列时使用构造参数。
         class_groups: None 表示不按类别筛选。否则键是训练 id，值是要合并进来的原始 class_id。
@@ -165,11 +163,15 @@ class ImageClassifierDataset(BaseDataset):
         self.min_side_px = float(min_side_px)
         self._n_positive = 0
         self._validate_csvs(csv_paths, key_map)
-        super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
+        super().__init__(
+            csv_paths=csv_paths,
+            key_map=key_map,
+            transform=transform,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
+        )
         self._has_label = ("class_id" in self.sample_path_table.columns )
 
-        self.norm_mean = None if norm_mean is None else list(norm_mean)
-        self.norm_std = None if norm_std is None else list(norm_std)
         self.class_groups, self.background_id = parse_class_groups(class_groups)
         self._given_class_names = normalize_class_name_map(map_class_id_to_class_name)
         self.sample_path_table = self._build_table()
@@ -258,17 +260,6 @@ class ImageClassifierDataset(BaseDataset):
             映射中的名称。没有该 id 时返回 id 的字符串。
         """
         return str(self.map_class_id_to_class_name.get(int(class_id), class_id))
-
-    def convert_img_from_tensor_to_numpy(self, img: torch.Tensor) -> np.ndarray:
-        """把张量转成 BGR 数组，供可视化。
-
-        Args:
-            img: (C, H, W) 张量。
-
-        Returns:
-            按 norm_mean、norm_std 反归一化后的 BGR uint8 数组。
-        """
-        return image_ops.tensor_to_bgr(img, self.norm_mean, self.norm_std)
 
     def draw_target_and_predict_label_on_numpy(
         self,
