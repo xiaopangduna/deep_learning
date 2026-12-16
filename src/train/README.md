@@ -186,25 +186,7 @@ path_img
 
 训练哪些 id 由 `data.init_args.class_groups` 决定（`{训练 id: [原始 class_id, ...]}`）。不写则 CSV 里出现的 `class_id` 全部训练。绘图用的名称由数据集按筛选结果生成；某个 id 没有名字时，图上写这个 id。检测任务的类别名在 `map_class_id_to_class_name.csv`，由 COCO / COCO8 的 `prepare_data` 写出，YAML 把该路径传给 `map_class_id_to_class_name`。
 
-自定义分类数据可分三步生成表：
-
-```bash
-python scripts/create_csv_to_save_path.py \
-  datasets/IMAGENETTE/imagenette2-320/train \
-  --relative-to datasets/IMAGENETTE \
-  --header path_img \
-  -o train.csv
-
-python scripts/add_column_from_path.py \
-  train.csv \
-  --path-col path_img \
-  --pos -2 \
-  --col-name class_name
-
-python scripts/add_class_id.py train.csv datasets/IMAGENETTE/info.yaml
-```
-
-`add_class_id.py` 会就地改写 CSV。`info.yaml` 格式为 `class_name: class_id`。
+ImageNette、ImageNet 的 CSV 由对应 DataModule 的 `prepare_data` 写出，也可以用 `datasets/` 下的脚本单独生成，见各目录 README。
 
 ### 目标检测
 
@@ -216,27 +198,7 @@ path_img,path_label_detect_yolo
 
 预测 CSV 只需 `path_img`。标签为 YOLO 检测格式（每行 `class_id cx cy w h`，相对宽高归一化）。
 
-从「图片目录 + 标签目录」按文件名配对生成表：
-
-```bash
-python scripts/create_dataset_table_from_multi_folders_for_train_predict.py --help
-
-python scripts/create_dataset_table_from_multi_folders_for_train_predict.py \
-  --headers "path_img,path_label_detect_yolo" \
-  --dirs "datasets/coco8/images/train" \
-  --dirs "datasets/coco8/labels/train" \
-  --suffix-groups ".jpg,.png" \
-  --suffix-groups ".txt" \
-  --output-dir "datasets/coco8" \
-  --split-ratio "1.0" \
-  --output-names "train.csv" \
-  --relative-to "datasets/coco8" \
-  --allow-missing \
-  --shuffle \
-  --verbose
-```
-
-`--split-ratio 0.7,0.3` 且 `--output-names train.csv,val.csv` 可一次拆成训练 / 验证集。COCO8 / COCO 2017 的检测 CSV 由对应 DataModule 生成，不必再跑这个脚本。
+COCO8 / COCO 2017 的检测 CSV 由对应 DataModule 生成。自有检测数据在 `data_management` 用 `scripts/export_yolo.py` 导出 YOLO 目录（`images/<split>`、`labels/<split>`），训练用的配对表不在本仓库生成。
 
 ### 框级分类
 
