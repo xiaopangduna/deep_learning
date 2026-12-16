@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 @File    :   image_classifier.py
-@Time    :   2026/12/15
+@Time    :   2026/12/16
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
@@ -37,126 +37,39 @@ _BOX_COLUMNS = ("cx", "cy", "w", "h", "img_w", "img_h")
 _EXAMPLE_LIMIT = 3
 
 
-def _warn_rows(reason: str, paths) -> None:
-    """按原因汇总警告，最多带三条路径。"""
-    items = [str(path) for path in paths]
-    if not items:
-        return
-    shown = "，".join(items[:_EXAMPLE_LIMIT])
-    logger.warning("%s：%d 行。例如 %s", reason, len(items), shown)
-
-
-def _sync_image_wh(frame: pd.DataFrame, drop: pd.Series) -> tuple[list[str], list[str]]:
-    """按文件头删除打不开的图，并改正不一致的宽高。同一张图只读一次文件头。"""
-    decoded: Dict[str, Optional[tuple[int, int]]] = {}
-    bad_images: list[str] = []
-    resized: list[str] = []
-    for index in frame.index[~drop]:
-        path = str(frame.at[index, "img_path"])
-        if path not in decoded:
-            decoded[path] = image_file_wh(path)
-        size = decoded[path]
-        if size is None:
-            bad_images.append(path)
-            drop.at[index] = True
-            continue
-        width, height = size
-        if float(frame.at[index, "img_w"]) != width or float(frame.at[index, "img_h"]) != height:
-            frame.at[index, "img_w"] = str(width)
-            frame.at[index, "img_h"] = str(height)
-            resized.append(path)
-    return bad_images, resized
-
-
-def _mapped_columns(headers: Sequence[str], key_map: Dict[str, str]) -> set[str]:
-    """key_map 改名之后的列名。未出现在映射值里的表头保持原名。"""
-    rename = {csv_col: inner for inner, csv_col in key_map.items()}
-    return {rename.get(name, name) for name in headers}
-
-
-def _validate_csvs(csv_paths: Sequence[Union[str, Path]], key_map: Dict[str, str]) -> None:
-    """初始化前逐个检查 CSV 的表头和标签。不创建样本表。
-
-    Args:
-        csv_paths: 至少一张 CSV。
-        key_map: 键是读入后的列名，值是 CSV 表头。
-
-    Raises:
-        FileNotFoundError: CSV 不存在。
-        ValueError: key_map 指向的表头不存在、映射后缺少框列、表为空、
-            class_id 全空，或有标签却没有 class_name。
-    """
-    if not csv_paths:
-        raise ValueError("csv_paths 不能为空")
-    required = {"img_path", *_BOX_COLUMNS}
-    rows = 0
-    saw_class_id = False
-    any_class_id = False
-    missing_class_name = False
-    for raw_path in csv_paths:
-        path = Path(raw_path).expanduser().resolve()
-        if not path.is_file():
-            raise FileNotFoundError(f"CSV 文件不存在：{path}")
-        headers = BaseDataset.read_csv_fieldnames(path)
-        missing_map = [csv_col for csv_col in key_map.values() if csv_col not in headers]
-        if missing_map:
-            raise ValueError(f"key_map 指向的表头不在 {path.name} 中：{missing_map}")
-        columns = _mapped_columns(headers, key_map)
-        missing = sorted(required - columns)
-        if missing:
-            raise ValueError(f"框级 CSV 缺少列 {missing}")
-        frame = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
-        rows += len(frame)
-        if "class_id" not in columns:
-            continue
-        saw_class_id = True
-        source = key_map.get("class_id", "class_id")
-        if frame[source].astype(str).str.strip().ne("").any():
-            any_class_id = True
-        if "class_name" not in columns:
-            missing_class_name = True
-    if rows == 0:
-        raise ValueError("校验后没有样本")
-    if any_class_id and missing_class_name:
-        raise ValueError("框级 CSV 缺少列 ['class_name']")
-    if saw_class_id and not any_class_id:
-        raise ValueError("class_id 列全为空")
-
-
 class ImageClassifierDataset(BaseDataset):
     """一行一个框，返回 (net_in, net_out)。整张图写成 cx=cy=0.5、w=h=1。
 
-    先按 class_groups 改写类别，再丢掉无效框或短边过小的框。background_ratio 大于 0 时，
-    背景行追加在正样本后面。__getitem__ 按该行的框裁图。
+    建表时先删掉无效行，再按 class_groups 改写类别，然后丢掉无效框或短边过小的框。
+    background_ratio 大于 0 时，背景行追加在正样本后面。
 
     Methods:
         __getitem__: 按该行的框裁图，返回 (net_in, net_out)。
         refresh_background: 替换表尾的背景行，正样本行保持不变。
-        get_collate_fn_for_dataloader: 把一批 class_id 收成张量。
+        get_collate_fn_for_dataloader: 把一批样本收成张量。有标签时 class_id 为 long。
+        class_name_for_id: 返回绘图用的类别名称。
+        convert_img_from_tensor_to_numpy: 把张量转成 BGR 数组，供可视化。
+        draw_target_and_predict_label_on_numpy: 在图像顶部写下真值和预测。
+        draw_label_on_numpy: 在指定位置写一行类别文字。
 
     Attributes:
-        norm_mean, norm_std: 可视化反归一化用的均值和方差。省略时使用 ImageNet 常数。
-            None 表示不做均值方差反归一化。
+        norm_mean: 可视化反归一化用的均值。省略时使用 ImageNet 常数。None 表示跳过。
+        norm_std: 与 norm_mean 对应的方差。None 表示跳过均值方差反归一化。
         map_class_id_to_class_name: 绘图用的训练 id 到名称，不参与筛样本。
-            有类别列时按筛选结果生成，构造参数里的映射被忽略。没有类别列时使用构造参数。
+            有类别列时按筛选结果生成。没有类别列时使用构造参数。
         class_groups: None 表示不按类别筛选。否则键是训练 id，值是要合并进来的原始 class_id。
         background_id: class_groups 里值为 background 的训练 id。
-        box_scale: 裁剪前按中心外扩的倍数，默认 1.2。缩放交给外部 transform。
+        box_scale: 裁剪前按中心外扩的倍数。缩放交给外部 transform。
         min_side_px: 短边小于该像素的框丢掉。0 表示不按短边筛选。
-        background_ratio: 相对正样本数的背景块比例。0 表示不追加。验证、测试、预测保持 0。
-        background_iou: 背景块外扩后，与禁区的 IoU 或互相覆盖比例达到该值则重抽。范围 [0, 1]。
+        background_ratio: 相对正样本数的背景块比例。0 表示不追加。
+        background_iou: 背景块外扩后与禁区的重叠达到该值则重抽。范围 [0, 1]。
         kept_image_paths: 保留的正样本框所属图像。
-        _has_label: 表中有 class_id 列，且至少一行非空。
 
     Note:
-        key_map 必须传入。映射后的表要有 img_path、cx、cy、w、h、img_w、img_h。
         带标签的表使用 DEFAULT_KEY_MAP，预测表使用 PREDICT_KEY_MAP。
-        不传 class_groups 时，CSV 里出现的 class_id 全部保留。
-        分组里某个原始 id 在当前 CSV 中没有行时写警告日志。
-        筛选后某个训练 id 没有样本时只警告。初始化前按 csv_paths 和 key_map 检查每个 CSV。
-        生成样本表之后再检查图像和框，删掉不合格的行。检查图像时只读文件头，并按 EXIF 交换宽高。
-        background_ratio 大于 0 时，追加四舍五入(正样本数 * background_ratio) 个背景行，
-        且 class_groups 里必须有 background。禁区使用类别过滤前、落在图内的全部归一化框。
+        分组里某个原始 id 在当前 CSV 中没有行时写警告日志。筛选后某个训练 id 没有样本时只警告。
+        检查图像时只读文件头，并按 EXIF 交换宽高。
+        背景行数是正样本数乘 background_ratio 后四舍五入。禁区使用类别过滤前、落在图内的全部归一化框。
     """
 
     DEFAULT_KEY_MAP = {
@@ -218,8 +131,21 @@ class ImageClassifierDataset(BaseDataset):
                 没有类别列时使用这份映射；None 表示空映射。
 
         Raises:
-            ValueError: key_map 为空、background_ratio 为负、background_iou 不在 [0, 1]、
-                box_scale 非正、min_side_px 为负，或表里缺少 cx、cy、w、h、img_w、img_h。
+            FileNotFoundError: CSV 不存在。
+            ValueError: key_map 为空。
+            ValueError: csv_paths 为空。
+            ValueError: background_ratio 为负。
+            ValueError: background_iou 不在 [0, 1]。
+            ValueError: box_scale 非正。
+            ValueError: min_side_px 为负。
+            ValueError: key_map 指向的表头不存在。
+            ValueError: 缺少框列。
+            ValueError: 表为空。
+            ValueError: class_id 全空。
+            ValueError: 有类别却没有 class_name。
+            ValueError: 图像全部解不开，或删完、筛完没有样本。
+            ValueError: 没有类别列时 background_ratio 大于 0。
+            ValueError: background_ratio 大于 0，但 class_groups 里没有 background。
         """
         if not key_map:
             raise ValueError("key_map 必须传入")
@@ -236,7 +162,7 @@ class ImageClassifierDataset(BaseDataset):
         self.box_scale = float(box_scale)
         self.min_side_px = float(min_side_px)
         self._n_positive = 0
-        _validate_csvs(csv_paths, key_map)
+        self._validate_csvs(csv_paths, key_map)
         super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
         self._has_label = ("class_id" in self.sample_path_table.columns )
 
@@ -260,7 +186,17 @@ class ImageClassifierDataset(BaseDataset):
         self._prepare_boxes(raw)
 
     def __getitem__(self, index: int):
-        """按下标裁一块。图像按 EXIF 转正后再裁。"""
+        """按下标裁一块。图像按 EXIF 转正后再裁。
+
+        Args:
+            index: 样本表中的行号。
+
+        Returns:
+            (net_in, net_out)。有类别列时 net_out 含 class_name 和 class_id。
+
+        Raises:
+            FileNotFoundError: 图像解不开。
+        """
         row = self.sample_path_table.iloc[index]
         img_path = str(row["img_path"])
         img_np = read_bgr(img_path)
@@ -278,61 +214,21 @@ class ImageClassifierDataset(BaseDataset):
         class_id = int(row["class_id"]) if self._has_label else None
         return self._pack_crop(img_path, img_np.shape, crop, class_name, class_id)
 
-    def class_name_for_id(self, class_id: int) -> str:
-        """绘图用名称。映射里没有该 id 时返回 id 本身的字符串。"""
-        return str(self.map_class_id_to_class_name.get(int(class_id), class_id))
-
-    def _build_table(self) -> pd.DataFrame:
-        """去掉路径空白，删除无效行，并按文件头改正图像宽高。
-
-        同一张图只读一次文件头。个别行无效时警告并删除。
-
-        Returns:
-            留下的表。img_w、img_h 可能已被改成转正后的像素宽高。
-
-        Raises:
-            ValueError: 图像全部打不开，或删完没有样本。
-        """
-        frame = self.sample_path_table.copy()
-        frame["img_path"] = frame["img_path"].map(lambda value: str(value).strip())
-        bad_label = pd.Series(False, index=frame.index)
-        if self._has_label:
-            bad_label = ~frame["class_id"].astype(str).str.strip().str.isdigit()
-        bad_box = pd.Series(False, index=frame.index)
-        for name in _BOX_COLUMNS:
-            bad_box = bad_box | pd.to_numeric(frame[name], errors="coerce").isna()
-        _warn_rows("class_id 无效，已删除", frame.loc[bad_label, "img_path"])
-        _warn_rows("框字段不是数字，已删除", frame.loc[bad_box, "img_path"])
-        drop = bad_label | bad_box
-        bad_images, resized = _sync_image_wh(frame, drop)
-        checked = int((~(bad_label | bad_box)).sum())
-        if checked > 0 and len(bad_images) == checked:
-            shown = "，".join(bad_images[:_EXAMPLE_LIMIT])
-            raise ValueError(f"图像全部解不开。例如 {shown}")
-        _warn_rows("图像解不开，已删除", bad_images)
-        _warn_rows("图像宽高与 CSV 不一致，已改 img_w、img_h", resized)
-        kept = frame.loc[~drop].reset_index(drop=True)
-        if len(kept) == 0:
-            raise ValueError("校验后没有样本")
-        return kept
-
-    def _prepare_boxes(self, raw) -> None:
-        """按几何条件留行，再把背景行追加到表尾。"""
-        geometry = filter_box_geometry(self.sample_path_table, self.min_side_px)
-        if self._has_label and self.class_groups:
-            require_merged_samples(geometry.kept, self.class_groups)
-        if len(geometry.kept) == 0:
-            raise ValueError("筛选后没有样本。检查 class_groups、min_side_px，以及框是否落在图内")
-        self.sample_path_table = geometry.kept
-        self._n_positive = len(geometry.kept)
-        self.kept_image_paths = (
-            set(geometry.kept["img_path"].astype(str)) if len(geometry.kept) else set()
-        )
-        self._append_background(raw)
+    def refresh_background(self) -> None:
+        """替换表尾的背景行。正样本行和表长度不变。"""
+        count = self._background_count()
+        if count <= 0:
+            return
+        self._replace_background_rows(count)
 
     @staticmethod
     def get_collate_fn_for_dataloader():
-        """返回 DataLoader 的 collate_fn。有标签时 class_id 为 long 张量。"""
+        """返回 DataLoader 的 collate_fn。
+
+        Returns:
+            把一批 (net_in, net_out) 收成批次的函数。有 class_id 时它是 long 张量。
+            没有标签时第二项为空字典。
+        """
 
         def collate_fn(samples):
             net_in = collate_net_in_tuple(samples)
@@ -350,8 +246,26 @@ class ImageClassifierDataset(BaseDataset):
 
         return collate_fn
 
+    def class_name_for_id(self, class_id: int) -> str:
+        """返回绘图用的类别名称。
+
+        Args:
+            class_id: 训练 id。
+
+        Returns:
+            映射中的名称。没有该 id 时返回 id 的字符串。
+        """
+        return str(self.map_class_id_to_class_name.get(int(class_id), class_id))
+
     def convert_img_from_tensor_to_numpy(self, img: torch.Tensor) -> np.ndarray:
-        """把 (C, H, W) 张量转成 BGR uint8 数组，供可视化。算法在 ``utils.image.tensor_to_bgr``。"""
+        """把张量转成 BGR 数组，供可视化。
+
+        Args:
+            img: (C, H, W) 张量。
+
+        Returns:
+            按 norm_mean、norm_std 反归一化后的 BGR uint8 数组。
+        """
         return image_ops.tensor_to_bgr(img, self.norm_mean, self.norm_std)
 
     def draw_target_and_predict_label_on_numpy(
@@ -363,7 +277,19 @@ class ImageClassifierDataset(BaseDataset):
         class_id_pred: Optional[int] = None,
         class_id_conf: Optional[float] = None,
     ):
-        """在图像顶部写下真值和预测。类别一致为绿色，不一致为红色。"""
+        """在图像顶部写下真值和预测。类别一致为绿色，不一致为红色。
+
+        Args:
+            img: BGR 图像。
+            class_name: 真值名称。
+            class_id: 真值 id。
+            class_name_pred: 预测名称。
+            class_id_pred: 预测 id。
+            class_id_conf: 预测置信度。
+
+        Returns:
+            写上文字后的图像。
+        """
         return image_ops.draw_target_and_predict_label_on_numpy(
             img,
             class_name,
@@ -384,7 +310,21 @@ class ImageClassifierDataset(BaseDataset):
         font_scale=0.5,
         font=None,
     ):
-        """在 pos 处写一行类别文字。有置信度时当作预测，否则当作真值。"""
+        """在指定位置写一行类别文字。有置信度时当作预测，否则当作真值。
+
+        Args:
+            img: BGR 图像。
+            class_name: 类别名称。
+            class_id: 类别 id。
+            class_id_conf: 置信度。有值时这行当作预测。
+            color: 文字颜色。
+            pos: 文字左下角位置。
+            font_scale: 字号。
+            font: 字体。空则使用默认字体。
+
+        Returns:
+            写上文字后的图像。
+        """
         extra = {} if font is None else {"font": font}
         return image_ops.draw_label_on_numpy(
             img,
@@ -397,7 +337,125 @@ class ImageClassifierDataset(BaseDataset):
             **extra,
         )
 
+
+    @staticmethod
+    def _validate_csvs(csv_paths: Sequence[Union[str, Path]], key_map: Dict[str, str]) -> None:
+        """初始化前逐个检查 CSV 的表头和标签。不创建样本表。"""
+        if not csv_paths:
+            raise ValueError("csv_paths 不能为空")
+        required = {"img_path", *_BOX_COLUMNS}
+        rows = 0
+        saw_class_id = False
+        any_class_id = False
+        missing_class_name = False
+        for raw_path in csv_paths:
+            path = Path(raw_path).expanduser().resolve()
+            if not path.is_file():
+                raise FileNotFoundError(f"CSV 文件不存在：{path}")
+            headers = BaseDataset.read_csv_fieldnames(path)
+            missing_map = [csv_col for csv_col in key_map.values() if csv_col not in headers]
+            if missing_map:
+                raise ValueError(f"key_map 指向的表头不在 {path.name} 中：{missing_map}")
+            columns = ImageClassifierDataset._mapped_columns(headers, key_map)
+            missing = sorted(required - columns)
+            if missing:
+                raise ValueError(f"框级 CSV 缺少列 {missing}")
+            frame = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
+            rows += len(frame)
+            if "class_id" not in columns:
+                continue
+            saw_class_id = True
+            source = key_map.get("class_id", "class_id")
+            if frame[source].astype(str).str.strip().ne("").any():
+                any_class_id = True
+            if "class_name" not in columns:
+                missing_class_name = True
+        if rows == 0:
+            raise ValueError("校验后没有样本")
+        if any_class_id and missing_class_name:
+            raise ValueError("框级 CSV 缺少列 ['class_name']")
+        if saw_class_id and not any_class_id:
+            raise ValueError("class_id 列全为空")
+
+    @staticmethod
+    def _mapped_columns(headers: Sequence[str], key_map: Dict[str, str]) -> set[str]:
+        """key_map 改名之后的列名。未出现在映射值里的表头保持原名。"""
+        rename = {csv_col: inner for inner, csv_col in key_map.items()}
+        return {rename.get(name, name) for name in headers}
+
+    def _build_table(self) -> pd.DataFrame:
+        """去掉路径空白，删除无效行，并按文件头改正图像宽高。"""
+        frame = self.sample_path_table.copy()
+        frame["img_path"] = frame["img_path"].map(lambda value: str(value).strip())
+        bad_label = pd.Series(False, index=frame.index)
+        if self._has_label:
+            bad_label = ~frame["class_id"].astype(str).str.strip().str.isdigit()
+        bad_box = pd.Series(False, index=frame.index)
+        for name in _BOX_COLUMNS:
+            bad_box = bad_box | pd.to_numeric(frame[name], errors="coerce").isna()
+        self._warn_rows("class_id 无效，已删除", frame.loc[bad_label, "img_path"])
+        self._warn_rows("框字段不是数字，已删除", frame.loc[bad_box, "img_path"])
+        drop = bad_label | bad_box
+        bad_images, resized = self._sync_image_wh(frame, drop)
+        checked = int((~(bad_label | bad_box)).sum())
+        if checked > 0 and len(bad_images) == checked:
+            shown = "，".join(bad_images[:_EXAMPLE_LIMIT])
+            raise ValueError(f"图像全部解不开。例如 {shown}")
+        self._warn_rows("图像解不开，已删除", bad_images)
+        self._warn_rows("图像宽高与 CSV 不一致，已改 img_w、img_h", resized)
+        kept = frame.loc[~drop].reset_index(drop=True)
+        if len(kept) == 0:
+            raise ValueError("校验后没有样本")
+        return kept
+
+    @staticmethod
+    def _warn_rows(reason: str, paths) -> None:
+        """按原因汇总警告，最多带三条路径。"""
+        items = [str(path) for path in paths]
+        if not items:
+            return
+        shown = "，".join(items[:_EXAMPLE_LIMIT])
+        logger.warning("%s：%d 行。例如 %s", reason, len(items), shown)
+
+    @staticmethod
+    def _sync_image_wh(frame: pd.DataFrame, drop: pd.Series) -> tuple[list[str], list[str]]:
+        """按文件头删除打不开的图，并改正不一致的宽高。同一张图只读一次文件头。"""
+        decoded: Dict[str, Optional[tuple[int, int]]] = {}
+        bad_images: list[str] = []
+        resized: list[str] = []
+        for index in frame.index[~drop]:
+            path = str(frame.at[index, "img_path"])
+            if path not in decoded:
+                decoded[path] = image_file_wh(path)
+            size = decoded[path]
+            if size is None:
+                bad_images.append(path)
+                drop.at[index] = True
+                continue
+            width, height = size
+            if float(frame.at[index, "img_w"]) != width or float(frame.at[index, "img_h"]) != height:
+                frame.at[index, "img_w"] = str(width)
+                frame.at[index, "img_h"] = str(height)
+                resized.append(path)
+        return bad_images, resized
+
+    def _prepare_boxes(self, raw) -> None:
+        """按几何条件留行，再把背景行追加到表尾。"""
+        geometry = filter_box_geometry(self.sample_path_table, self.min_side_px)
+        if self._has_label and self.class_groups:
+            require_merged_samples(geometry.kept, self.class_groups)
+        if len(geometry.kept) == 0:
+            raise ValueError("筛选后没有样本。检查 class_groups、min_side_px，以及框是否落在图内")
+        self.sample_path_table = geometry.kept
+        self._n_positive = len(geometry.kept)
+        self.kept_image_paths = (
+            set(geometry.kept["img_path"].astype(str)) if len(geometry.kept) else set()
+        )
+        self._append_background(raw)
+
+
     def _pack_crop(self, img_path, img_shape, crop, class_name, class_id):
+        """把裁块收成 (net_in, net_out)。有类别时写入 class_name 和 class_id。"""
         img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))
         if self.transform:
             img_tv = self.transform(img_tv)
@@ -412,18 +470,83 @@ class ImageClassifierDataset(BaseDataset):
             net_out["class_id"] = class_id
         return net_in, net_out
 
+
+    def _append_background(self, raw) -> None:
+        """按 background_ratio 把背景行追加到正样本后面。"""
+        if not self._has_label:
+            if self.background_ratio > 0:
+                raise ValueError("没有类别列时不能抽背景，background_ratio 须为 0")
+            return
+        if self.background_ratio == 0:
+            return
+        if self.background_id is None:
+            raise ValueError(
+                f"background_ratio 为 {self.background_ratio}，但 class_groups 里没有 {self.BACKGROUND_NAME}"
+            )
+        count = self._background_count()
+        if count <= 0:
+            return
+        self._build_background_index(raw)
+        self._replace_background_rows(count)
+
     def _background_count(self) -> int:
-        """背景行数。正样本数乘比例后四舍五入。不足 0.5 时为 0。"""
+        """按正样本数乘比例四舍五入得到背景行数。不足 0.5 时为 0。"""
         if self._n_positive <= 0 or self.background_ratio <= 0:
             return 0
         return int(self._n_positive * self.background_ratio + 0.5)
 
-    def _sample_background_box(self):
-        """从有正样本的图上抽一块。外扩后与禁区的重叠低于 background_iou。
+    def _build_background_index(self, raw) -> None:
+        """用过滤前的有效框作禁区，并用留下的正样本记录背景尺寸和行模板。"""
+        # 禁区用类别过滤前、落在图内的框。
+        valid = raw.loc[normalized_box_mask(raw)]
+        exclusion: Dict[str, np.ndarray] = {}
+        for img_path, group in valid.groupby(valid["img_path"].astype(str), sort=False):
+            boxes = group[["cx", "cy", "w", "h"]].astype(float).to_numpy(dtype=np.float32)
+            exclusion[str(img_path)] = boxes
+        self._exclusion_boxes = exclusion
+        paths: list[str] = []
+        sizes: Dict[str, np.ndarray] = {}
+        templates: Dict[str, dict] = {}
+        # 背景尺寸和行模板只用留下的正样本。
+        filtered = self.sample_path_table
+        grouped = filtered.groupby(filtered["img_path"].astype(str), sort=False)
+        for img_path, group in grouped:
+            key = str(img_path)
+            paths.append(key)
+            sizes[key] = group[["w", "h"]].astype(float).to_numpy(dtype=np.float32)
+            templates[key] = group.iloc[0].to_dict()
+        self._positive_image_paths = paths
+        self._positive_wh = sizes
+        self._row_template = templates
 
-        重叠取 IoU、候选块被盖住的比例、禁区被盖住的比例三者的最大值。
-        这样小块落进大框、或大块把小目标包住时都会重抽。
-        """
+    def _replace_background_rows(self, count: int) -> None:
+        """用新抽的背景行替换表尾。正样本行保持不变。"""
+        positives = self.sample_path_table.iloc[: self._n_positive].copy()
+        extra = pd.DataFrame(self._background_records(count), columns=positives.columns)
+        self.sample_path_table = pd.concat([positives, extra], ignore_index=True)
+
+    def _background_records(self, count: int) -> list[dict]:
+        """抽 count 条背景行，类别写成 background。"""
+        columns = list(self.sample_path_table.columns)
+        records = []
+        for _ in range(count):
+            img_path, cx, cy, box_w, box_h = self._sample_background_box()
+            template = self._row_template[img_path]
+            record = {column: template.get(column, "") for column in columns}
+            record["img_path"] = img_path
+            record["cx"] = cx
+            record["cy"] = cy
+            record["w"] = box_w
+            record["h"] = box_h
+            if "class_id" in record:
+                record["class_id"] = int(self.background_id)
+            if "class_name" in record:
+                record["class_name"] = self.BACKGROUND_NAME
+            records.append(record)
+        return records
+
+    def _sample_background_box(self):
+        """从有正样本的图上抽一块，外扩后与禁区的重叠低于 background_iou。"""
         if not self._positive_image_paths:
             raise RuntimeError("没有可抽背景的图像")
         for _ in range(self._BACKGROUND_ATTEMPTS):
@@ -437,6 +560,7 @@ class ImageClassifierDataset(BaseDataset):
             cx = self._axis_center(scaled_w)
             cy = self._axis_center(scaled_h)
             zones = self._exclusion_boxes.get(img_path)
+            # 重叠取 IoU、候选块被盖住的比例、禁区被盖住的比例三者的最大值。
             if zones is None:
                 overlap = 0.0
             else:
@@ -469,74 +593,3 @@ class ImageClassifierDataset(BaseDataset):
         if high <= low:
             return 0.5
         return random.uniform(low, high)
-
-    def _append_background(self, raw) -> None:
-        """按 background_ratio 把背景行追加到正样本后面。"""
-        if not self._has_label:
-            if self.background_ratio > 0:
-                raise ValueError("没有类别列时不能抽背景，background_ratio 须为 0")
-            return
-        if self.background_ratio == 0:
-            return
-        if self.background_id is None:
-            raise ValueError(
-                f"background_ratio 为 {self.background_ratio}，但 class_groups 里没有 {self.BACKGROUND_NAME}"
-            )
-        count = self._background_count()
-        if count <= 0:
-            return
-        self._build_background_index(raw)
-        self._replace_background_rows(count)
-
-    def refresh_background(self) -> None:
-        """替换表尾的背景行。正样本行和表长度不变。"""
-        count = self._background_count()
-        if count <= 0:
-            return
-        self._replace_background_rows(count)
-
-    def _replace_background_rows(self, count: int) -> None:
-        positives = self.sample_path_table.iloc[: self._n_positive].copy()
-        extra = pd.DataFrame(self._background_records(count), columns=positives.columns)
-        self.sample_path_table = pd.concat([positives, extra], ignore_index=True)
-
-    def _background_records(self, count: int) -> list[dict]:
-        columns = list(self.sample_path_table.columns)
-        records = []
-        for _ in range(count):
-            img_path, cx, cy, box_w, box_h = self._sample_background_box()
-            template = self._row_template[img_path]
-            record = {column: template.get(column, "") for column in columns}
-            record["img_path"] = img_path
-            record["cx"] = cx
-            record["cy"] = cy
-            record["w"] = box_w
-            record["h"] = box_h
-            if "class_id" in record:
-                record["class_id"] = int(self.background_id)
-            if "class_name" in record:
-                record["class_name"] = self.BACKGROUND_NAME
-            records.append(record)
-        return records
-
-    def _build_background_index(self, raw) -> None:
-        """禁区用过滤前的有效框。背景尺寸和行模板只用留下的正样本。"""
-        valid = raw.loc[normalized_box_mask(raw)]
-        exclusion: Dict[str, np.ndarray] = {}
-        for img_path, group in valid.groupby(valid["img_path"].astype(str), sort=False):
-            boxes = group[["cx", "cy", "w", "h"]].astype(float).to_numpy(dtype=np.float32)
-            exclusion[str(img_path)] = boxes
-        self._exclusion_boxes = exclusion
-        paths: list[str] = []
-        sizes: Dict[str, np.ndarray] = {}
-        templates: Dict[str, dict] = {}
-        filtered = self.sample_path_table
-        grouped = filtered.groupby(filtered["img_path"].astype(str), sort=False)
-        for img_path, group in grouped:
-            key = str(img_path)
-            paths.append(key)
-            sizes[key] = group[["w", "h"]].astype(float).to_numpy(dtype=np.float32)
-            templates[key] = group.iloc[0].to_dict()
-        self._positive_image_paths = paths
-        self._positive_wh = sizes
-        self._row_template = templates

@@ -1,5 +1,5 @@
 ---
-description: Python 文件头、Google 文档、logger，以及定版前禁止修改测试
+description: Python 文件头、文档注释、类方法顺序、logger，以及定版前禁止修改测试
 globs: "**/*.py"
 alwaysApply: false
 ---
@@ -24,11 +24,91 @@ alwaysApply: false
 
 ## 函数
 
-函数行数控制在50以内
+函数行数控制在50以内。
+
+类中按三段排列，段与段之间不再穿插：
+
+1. 类常量
+2. 特殊方法，然后是其余公开方法
+3. 全部下划线方法
+
+公开方法按调用关系排列。下划线方法整段放在公开方法后面，按所服务的公开方法分组，组内按调用顺序排列。方法之间空一行，组与组之间多空一行。
+
+```python
+class Sample:
+    LIMIT = 3
+
+    def __init__(self):
+        self._load()
+
+    def read(self):
+        return self._parse()
+
+    def _load(self):
+        self._check()
+
+    def _check(self):
+        ...
+
+
+    def _parse(self):
+        ...
+```
 
 ## 文档
 
-用 Google 风格：先一句话，再写 `Args`、`Returns`、`Raises`。可补充 `Notes`。
+文档字符串用 Google 风格，使用中文。第一句说明做什么。签名里已有的类型不在文档里重复。没有内容的段不写。
+
+类文档在摘要之后按这个顺序写：
+
+1. 一段补充说明
+2. `Methods`：只列公开方法，每条一句话
+3. `Attributes`：只列公开属性
+4. `Note`：参数说明里放不下的约束
+
+公开方法写全用到的段：`Args`、`Returns`、`Raises`。`Raises` 里同一异常的不同原因各写一行。下划线方法用一句话说明职责。难懂的代码块前用一行 `#` 注释说明这段在做什么。
+
+```python
+class Sample:
+    """按路径读入样本，并按配置筛掉不合格的行。
+
+    配置为空时保留全部样本。
+
+    Methods:
+        read: 返回筛完后的样本。
+
+    Attributes:
+        path: 构造时传入的路径。
+        config: 构造时传入的筛选配置。
+
+    Note:
+        不负责把样本送进模型。
+    """
+
+    def __init__(self, path: str, config: dict | None = None) -> None:
+        """按路径建样本表，需要时再按配置筛选。
+
+        Args:
+            path: 样本文件路径。
+            config: 筛选配置。为空时保留全部样本。
+
+        Raises:
+            FileNotFoundError: 文件不存在。
+            ValueError: 配置缺少必填字段。
+        """
+
+    def read(self) -> list:
+        """返回筛完后的样本。
+
+        Returns:
+            按配置留下的样本，顺序与文件中一致。
+        """
+
+    def _check(self, config: dict) -> None:
+        """筛选前检查配置的必填字段。不合法直接抛异常。"""
+        # 每个筛选项都要有 name。
+        ...
+```
 
 ## 日志
 
