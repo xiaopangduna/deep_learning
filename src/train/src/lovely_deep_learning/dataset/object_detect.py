@@ -328,11 +328,9 @@ class ObjectDetectDataset(ImageDataset):
     draw_label_on_numpy = staticmethod(_draw_label_on_numpy)
 
     def _item_without_label(self, img_path: str):
-        """没有标签时只返回图像。"""
-        img_np, img_shape = read_img(img_path, None)
-        img_tv = tv_tensors.Image(
-            convert_img_from_numpy_to_tensor_uint8(img_np)
-        )
+        """没有标签时按 image_channels 读图并返回。"""
+        img_np, img_shape = self._read_bgr(img_path)
+        img_tv = ObjectDetectDataset._bgr_to_image(img_np)
         net_in: Dict[str, Any] = {
             "img_path": img_path,
             "img_shape": img_shape,

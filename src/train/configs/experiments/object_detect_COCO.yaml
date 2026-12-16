@@ -88,12 +88,12 @@ data:
           - class_path: torchvision.transforms.v2.Resize
             init_args:
               size: [640, 640]
-    # 长边 ceil 到 640（含放大），再 LetterBox(scaleup=False) 成正方形。
+    # 保比例缩放到 640 再补边，小图会放大。
     # 复现官方 mAP 时 trainer.precision 用 32；16-mixed 是训练 AMP，和默认 FP32 的 yolo val 不是同一条数值路径。
     transform_val:
-      class_path: lovely_deep_learning.transforms.yolov8_val.YOLOv8ValAugment
+      class_path: lovely_deep_learning.transforms.letterbox.LetterBox
       init_args:
-        imgsz: 640
+        size: 640
         fill: 114
 
 model:

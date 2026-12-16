@@ -50,7 +50,7 @@ class ObjectDetectDataModule(BaseDataModule):
         mosaic_size
             拼图前每张图的长边。只在 ``mosaic > 0`` 时使用。
         channels
-            训练集读图通道数，1 或 3。验证变换仍在自己的 ``bind`` 里设置通道。
+            训练、验证、测试、预测的读图通道数，1 或 3。
         **kwargs
             交给 ``BaseDataModule.__init__``（各阶段 ``*_csv_paths``、``transform_*``、
             ``batch_size``、``num_workers`` 等）。拼图在训练集 Dataset 内完成，
@@ -98,6 +98,7 @@ class ObjectDetectDataModule(BaseDataModule):
                 norm_mean=self.norm_mean,
                 norm_std=self.norm_std,
                 batch_size=self.val_batch_size,
+                channels=self.channels,
             )
         if stage == "validate" or stage is None:
             self.val_dataset = ObjectDetectDataset(
@@ -108,6 +109,7 @@ class ObjectDetectDataModule(BaseDataModule):
                 norm_mean=self.norm_mean,
                 norm_std=self.norm_std,
                 batch_size=self.val_batch_size,
+                channels=self.channels,
             )
         if stage == "test" or stage is None:
             self.test_dataset = ObjectDetectDataset(
@@ -118,6 +120,7 @@ class ObjectDetectDataModule(BaseDataModule):
                 norm_mean=self.norm_mean,
                 norm_std=self.norm_std,
                 batch_size=self.test_batch_size,
+                channels=self.channels,
             )
         if stage == "predict" or stage is None:
             self.pred_dataset = ObjectDetectDataset(
@@ -127,6 +130,7 @@ class ObjectDetectDataModule(BaseDataModule):
                 map_class_id_to_class_name=self.map_class_id_to_class_name,
                 norm_mean=self.norm_mean,
                 norm_std=self.norm_std,
+                channels=self.channels,
             )
 
     @staticmethod

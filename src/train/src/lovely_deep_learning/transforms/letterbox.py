@@ -4,8 +4,7 @@
 单步 ``round`` 一致：``r = min(dst_h/src_h, dst_w/src_w)``，居中时用
 ``round(d-0.1)`` / ``round(d+0.1)`` 拆分左右/上下，避免奇数 pad 对不齐。
 
-官方 ``YOLO.val()`` 不走这一步单独完成。它先 ``load_image`` 用 ``ceil`` 把长边缩到
-``imgsz``（含放大），再 ``LetterBox(scaleup=False)`` 成正方形。那条路径在 ``YOLOv8ValAugment``。
+``scaleup=True`` 时小图会放大，长边贴齐目标边后再补成正方形。验证集直接用这一步。
 
 设计为 :class:`torchvision.transforms.v2.Transform`，可放进 ``v2.Compose``：
 对 ``Image`` / ``BoundingBoxes`` 使用同一套 resize+pad（框随 pad 平移）。

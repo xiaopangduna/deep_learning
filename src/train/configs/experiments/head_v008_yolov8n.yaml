@@ -92,11 +92,10 @@ data:
             init_args:
               size: [640, 640]
     transform_val:
-      class_path: lovely_deep_learning.transforms.yolov8_val.YOLOv8ValAugment
+      class_path: lovely_deep_learning.transforms.letterbox.LetterBox
       init_args:
-        imgsz: 640
+        size: 640
         fill: 114
-        channels: 1
 
 model:
   class_path: lovely_deep_learning.module.object_detect.ObjectDetectModule
