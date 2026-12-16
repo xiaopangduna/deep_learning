@@ -143,7 +143,9 @@ class ImageClassifierDataset(BaseDataset):
             ValueError: 表为空。
             ValueError: class_id 全空。
             ValueError: 有类别却没有 class_name。
-            ValueError: 图像全部解不开，或删完、筛完没有样本。
+            ValueError: 图像全部解不开。
+            ValueError: 删完没有样本。
+            ValueError: 筛完没有样本。
             ValueError: 没有类别列时 background_ratio 大于 0。
             ValueError: background_ratio 大于 0，但 class_groups 里没有 background。
         """
@@ -560,10 +562,10 @@ class ImageClassifierDataset(BaseDataset):
             cx = self._axis_center(scaled_w)
             cy = self._axis_center(scaled_h)
             zones = self._exclusion_boxes.get(img_path)
-            # 重叠取 IoU、候选块被盖住的比例、禁区被盖住的比例三者的最大值。
             if zones is None:
                 overlap = 0.0
             else:
+                # 重叠取 IoU、候选块被盖住的比例、禁区被盖住的比例三者的最大值。
                 overlap = image_ops.max_overlap_cxcywh(cx, cy, scaled_w, scaled_h, zones)
             if overlap < self.background_iou:
                 return img_path, cx, cy, box_w, box_h
