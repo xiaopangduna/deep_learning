@@ -14,7 +14,6 @@ import csv
 import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 from torch.utils.data import Dataset
@@ -40,6 +39,7 @@ class BaseDataset(Dataset):
         重命名后的列名若冲突，本类不合并。
         重命名前，表头以 path 开头（不区分大小写）的列：第一个非空单元格若是相对路径，
         整列按该 CSV 所在目录补成绝对路径；单元格本身已是绝对路径的保持不变。
+        拼接按字符串完成，不展开符号链接。
     """
 
     def __init__(
@@ -139,26 +139,54 @@ class BaseDataset(Dataset):
         """就地把相对路径补成绝对路径。
 
         只处理表头以 path 开头（不区分大小写）的列。该列第一个非空单元格已是绝对路径时，整列保持不变。
+        相对路径按 CSV 目录做字符串拼接，不展开符号链接。
+
+        Args:
+            frame: 读入后的表，就地修改路径列。
+            csv_dir: CSV 所在目录。
+            fieldnames: 要检查的表头，顺序与 CSV 一致。
         """
+        base = os.path.abspath(csv_dir)
+        prefix = base if base.endswith(os.sep) else base + os.sep
         for col in fieldnames:
-            if col not in frame.columns:
+            if col not in frame.columns or not str(col).lower().startswith("path"):
                 continue
-            if not col.lower().startswith("path"):
+            text = frame[col].fillna("").astype(str).str.strip()
+            nonempty = text[text.ne("")]
+            if nonempty.empty or os.path.isabs(nonempty.iloc[0]):
                 continue
-            values = frame[col].fillna("").astype(str)
-            nonempty = values[values.str.strip() != ""]
-            if nonempty.empty:
-                continue
-            first = nonempty.iloc[0].strip()
-            if os.path.isabs(first):
-                continue
+            frame[col] = BaseDataset._join_csv_dir(text, prefix)
 
-            def to_absolute(value: Any) -> str:
-                text = str(value).strip() if value is not None else ""
-                if text == "" or text.lower() == "nan":
-                    return ""
-                if os.path.isabs(text):
-                    return text
-                return str((csv_dir / text).resolve())
 
-            frame[col] = frame[col].apply(to_absolute)
+    @staticmethod
+    def _join_csv_dir(text: pd.Series, prefix: str) -> pd.Series:
+        """把相对路径接到 CSV 目录上。绝对路径、空单元格和 nan 保持原规则。"""
+        empty = text.eq("") | text.str.lower().eq("nan")
+        absolute = BaseDataset._absolute_path_mask(text)
+        out = text.mask(empty, "")
+        relative = ~empty & ~absolute
+        if not bool(relative.any()):
+            return out
+        rel_text = text.loc[relative]
+        # `.`、`..` 和重复斜杠才做词法归一化，普通相对路径直接拼接。
+        needs_norm = rel_text.str.contains(
+            r"//|(?:^|[/\\])\.\.?(?:[/\\]|$)", regex=True
+        ).fillna(False)
+        plain = rel_text.index[~needs_norm.to_numpy()]
+        if len(plain):
+            out.loc[plain] = prefix + rel_text.loc[plain]
+        dotted = rel_text.index[needs_norm.to_numpy()]
+        if len(dotted):
+            base = os.sep if prefix == os.sep else prefix[:-1]
+            out.loc[dotted] = [
+                os.path.normpath(os.path.join(base, item))
+                for item in rel_text.loc[dotted]
+            ]
+        return out
+
+    @staticmethod
+    def _absolute_path_mask(text: pd.Series) -> pd.Series:
+        """标出绝对路径。POSIX 下与 os.path.isabs 一致，避免逐格调用。"""
+        if os.name == "nt":
+            return text.map(os.path.isabs)
+        return text.str.startswith(os.sep)
