@@ -91,18 +91,12 @@ data:
         hsv_s: 0.7
         hsv_v: 0.4
         fliplr: 0.5
-    # 与 YOLO.val() 同一套：cv2 长边 ceil 到 640（含放大），再 LetterBox(scaleup=False)。
-    # rect 按原始宽高比排序，pad=0.5，batch 边长是 32 的倍数（常常是 672 而不是 640）。
-    # 分组用 Dataset.batch_size，已与上面的 batch_size 对齐；验证 DataLoader 不能 shuffle。
-    # 这对应官方 `yolo val` 默认 batch=16。训练过程里官方验证 batch 是训练 batch 的 2 倍，形状会略有差别。
+    # 长边 ceil 到 640（含放大），再 LetterBox(scaleup=False) 成正方形。
     # 复现官方 mAP 时 trainer.precision 用 32；16-mixed 是训练 AMP，和默认 FP32 的 yolo val 不是同一条数值路径。
     transform_val:
       class_path: lovely_deep_learning.transforms.yolov8_val.YOLOv8ValAugment
       init_args:
         imgsz: 640
-        rect: true
-        stride: 32
-        pad: 0.5
         fill: 114
 
 model:

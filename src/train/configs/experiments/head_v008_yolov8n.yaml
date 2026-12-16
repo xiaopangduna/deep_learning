@@ -97,9 +97,6 @@ data:
       class_path: lovely_deep_learning.transforms.yolov8_val.YOLOv8ValAugment
       init_args:
         imgsz: 640
-        rect: true
-        stride: 32
-        pad: 0.5
         fill: 114
         channels: 1
 

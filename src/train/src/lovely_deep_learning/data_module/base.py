@@ -56,7 +56,7 @@ class BaseDataModule(pl.LightningDataModule):
         num_workers
             ``DataLoader`` 后台加载进程数。
         val_batch_size
-            验证 batch。``None`` 时等于 ``batch_size``。检测 rect 分组必须用这个值建 Dataset。
+            验证 batch。``None`` 时等于 ``batch_size``。
         test_batch_size
             测试 batch。``None`` 时等于验证 batch。
         """
@@ -102,11 +102,7 @@ class BaseDataModule(pl.LightningDataModule):
         )
 
     def val_dataloader(self):
-        """验证 DataLoader，不打乱顺序。
-
-        检测验证的 rect 按宽高比把连续样本编成同一形状，打乱后同一 batch 尺寸不一致，
-        ``torch.stack`` 会失败。分类验证同样保持固定顺序。
-        """
+        """验证 DataLoader，不打乱顺序。"""
         return DataLoader(
             self.val_dataset,
             collate_fn=self.val_dataset.get_collate_fn_for_dataloader(),

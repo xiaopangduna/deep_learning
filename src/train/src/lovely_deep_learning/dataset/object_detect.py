@@ -39,7 +39,6 @@ class ObjectDetectDataset(ImageDataset):
         __getitem__: 按下标取一张图和检测框。
         prepare_label_cache: 把图像路径和 YOLO 标签读进内存。
         prepare_train_cache: 准备标签缓存和训练图像缓冲。
-        reorder_samples: 按给定顺序重排样本。
         load_raw: 从缓冲取缩放图、类别和像素框。
         get_collate_fn_for_dataloader: 给每个框写上 batch 内的图像序号。
         read_yolo_detection_labels: 从 YOLO txt 读出类别和归一化框。
@@ -167,23 +166,6 @@ class ObjectDetectDataset(ImageDataset):
         self._im_hw = [None] * n
         self.buffer = []
         self.max_buffer = min(n, max(self.batch_size, 1) * 8, 1000)
-
-    def reorder_samples(self, order: Sequence[int]) -> None:
-        """按给定顺序重排样本、标签和图像缓冲。
-
-        Args:
-            order: 新的样本下标。验证时按宽高比排序，同一 batch 才能堆成同一形状。
-        """
-        order_list = [int(i) for i in order]
-        self.sample_path_table = self.sample_path_table.iloc[order_list].reset_index(drop=True)
-        if self._img_paths is not None:
-            self._img_paths = [self._img_paths[i] for i in order_list]
-        if self._labels is not None:
-            self._labels = [self._labels[i] for i in order_list]
-        if self.ims is not None:
-            self.ims = [self.ims[i] for i in order_list]
-        if self._im_hw is not None:
-            self._im_hw = [self._im_hw[i] for i in order_list]
 
     def load_raw(self, index: int) -> tuple[np.ndarray, tuple[int, int], np.ndarray, np.ndarray]:
         """从缓冲取缩放图、高宽、类别和像素 XYXY。命中缓冲时不再读盘。

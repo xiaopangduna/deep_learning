@@ -6,17 +6,11 @@ import math
 
 import cv2
 import numpy as np
-import torch
-from torch.utils.data import DataLoader
 from ultralytics.data.augment import LetterBox
 from ultralytics.utils.instance import Instances
 
 from lovely_deep_learning.dataset.object_detect import ObjectDetectDataset
-from lovely_deep_learning.transforms.yolov8_val import (
-    YOLOv8ValAugment,
-    official_val_bgr,
-    rectangular_val_shapes,
-)
+from lovely_deep_learning.transforms.yolov8_val import official_val_bgr
 
 
 def _ultralytics_val_bgr(
@@ -51,18 +45,19 @@ def _xyxy_on_original(rel_xywh: np.ndarray, hw: tuple[int, int]) -> np.ndarray:
     )
 
 
-def test_rectangular_val_shapes_match_ultralytics_formula():
-    hw = np.array(
-        [[480, 640], [100, 100], [640, 480], [200, 400]],
-        dtype=np.float64,
-    )
-    order, dst = rectangular_val_shapes(hw, batch_size=2, imgsz=640, stride=32, pad=0.5)
-    # 宽高比 0.5, 0.75, 1, 4/3 → 下标 3, 0, 1, 2
-    np.testing.assert_array_equal(order, [3, 0, 1, 2])
-    np.testing.assert_array_equal(dst[0], [512, 672])
-    np.testing.assert_array_equal(dst[1], [512, 672])
-    np.testing.assert_array_equal(dst[2], [672, 672])
-    np.testing.assert_array_equal(dst[3], [672, 672])
+# 已去掉验证 rect 分组（按宽高比重排、每个 batch 一个目标高宽），本测试暂时整段注释。
+# def test_rectangular_val_shapes_match_ultralytics_formula():
+#     hw = np.array(
+#         [[480, 640], [100, 100], [640, 480], [200, 400]],
+#         dtype=np.float64,
+#     )
+#     order, dst = rectangular_val_shapes(hw, batch_size=2, imgsz=640, stride=32, pad=0.5)
+#     # 宽高比 0.5, 0.75, 1, 4/3 → 下标 3, 0, 1, 2
+#     np.testing.assert_array_equal(order, [3, 0, 1, 2])
+#     np.testing.assert_array_equal(dst[0], [512, 672])
+#     np.testing.assert_array_equal(dst[1], [512, 672])
+#     np.testing.assert_array_equal(dst[2], [672, 672])
+#     np.testing.assert_array_equal(dst[3], [672, 672])
 
 
 def test_official_val_bgr_matches_ultralytics_letterbox():
@@ -79,42 +74,43 @@ def test_official_val_bgr_matches_ultralytics_letterbox():
         np.testing.assert_allclose(ours_xyxy, ref_xyxy, atol=1e-4, rtol=0.0)
 
 
-def test_val_augment_rect_batches_share_shape(tmp_path):
-    sizes = [(480, 640), (100, 100), (640, 480), (200, 400)]
-    rows = ["path_img,path_label_detect_yolo"]
-    for i, (h, w) in enumerate(sizes):
-        img_path = tmp_path / f"{i}.jpg"
-        label_path = tmp_path / f"{i}.txt"
-        cv2.imwrite(str(img_path), np.full((h, w, 3), 30 + i, dtype=np.uint8))
-        label_path.write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
-        rows.append(f"{img_path},{label_path}")
-    csv_path = tmp_path / "val.csv"
-    csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-
-    dataset = ObjectDetectDataset(
-        csv_paths=[csv_path],
-        key_map={"img_path": "path_img", "object_label_path": "path_label_detect_yolo"},
-        transform=YOLOv8ValAugment(imgsz=640, rect=True, stride=32, pad=0.5),
-        batch_size=2,
-    )
-    assert len(dataset) == 4
-    shapes = []
-    for i in range(4):
-        net_in, net_out = dataset[i]
-        img = net_in["img_tv_transformed"]
-        assert img.dtype == torch.uint8
-        shapes.append(tuple(img.shape[-2:]))
-        boxes = net_out["bboxes_xyxy_abs_tv_transformed"]
-        assert tuple(boxes.canvas_size) == shapes[-1]
-    assert shapes[0] == shapes[1] == (512, 672)
-    assert shapes[2] == shapes[3] == (672, 672)
-
-    loader = DataLoader(
-        dataset,
-        batch_size=2,
-        shuffle=False,
-        collate_fn=dataset.get_collate_fn_for_dataloader(),
-    )
-    net_in, _net_out = next(iter(loader))
-    stacked = torch.stack([sample["img"] for sample in net_in], dim=0)
-    assert tuple(stacked.shape) == (2, 3, 512, 672)
+# 已去掉验证 rect 分组，本测试断言同一 batch 共用非正方形目标高宽，暂时整段注释。
+# def test_val_augment_rect_batches_share_shape(tmp_path):
+#     sizes = [(480, 640), (100, 100), (640, 480), (200, 400)]
+#     rows = ["path_img,path_label_detect_yolo"]
+#     for i, (h, w) in enumerate(sizes):
+#         img_path = tmp_path / f"{i}.jpg"
+#         label_path = tmp_path / f"{i}.txt"
+#         cv2.imwrite(str(img_path), np.full((h, w, 3), 30 + i, dtype=np.uint8))
+#         label_path.write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+#         rows.append(f"{img_path},{label_path}")
+#     csv_path = tmp_path / "val.csv"
+#     csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+#
+#     dataset = ObjectDetectDataset(
+#         csv_paths=[csv_path],
+#         key_map={"img_path": "path_img", "object_label_path": "path_label_detect_yolo"},
+#         transform=YOLOv8ValAugment(imgsz=640, rect=True, stride=32, pad=0.5),
+#         batch_size=2,
+#     )
+#     assert len(dataset) == 4
+#     shapes = []
+#     for i in range(4):
+#         net_in, net_out = dataset[i]
+#         img = net_in["img_tv_transformed"]
+#         assert img.dtype == torch.uint8
+#         shapes.append(tuple(img.shape[-2:]))
+#         boxes = net_out["bboxes_xyxy_abs_tv_transformed"]
+#         assert tuple(boxes.canvas_size) == shapes[-1]
+#     assert shapes[0] == shapes[1] == (512, 672)
+#     assert shapes[2] == shapes[3] == (672, 672)
+#
+#     loader = DataLoader(
+#         dataset,
+#         batch_size=2,
+#         shuffle=False,
+#         collate_fn=dataset.get_collate_fn_for_dataloader(),
+#     )
+#     net_in, _net_out = next(iter(loader))
+#     stacked = torch.stack([sample["img"] for sample in net_in], dim=0)
+#     assert tuple(stacked.shape) == (2, 3, 512, 672)

@@ -35,7 +35,7 @@ def resize_long_side(
     bboxes: np.ndarray,
     imgsz: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """长边缩到 ``imgsz``，与官方 ``load_image(rect_mode=True)`` 取整一致。"""
+    """长边用 ``ceil`` 缩到 ``imgsz``，与官方验证读图的取整一致。"""
     h0, w0 = int(img.shape[0]), int(img.shape[1])
     r = float(imgsz) / float(max(h0, w0))
     if r == 1.0:
