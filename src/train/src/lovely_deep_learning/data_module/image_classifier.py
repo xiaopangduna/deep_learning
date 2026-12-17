@@ -1,25 +1,48 @@
+# -*- coding: utf-8 -*-
+"""
+@File    :   image_classifier.py
+@Time    :   2026/12/17
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   按框裁剪的图像分类 DataModule。
+"""
+
 from typing import Optional
 
 from torch.utils.data import DataLoader
 
-from .base import BaseDataModule
 from ..dataset.image_classifier import ImageClassifierDataset
+from .base import BaseDataModule
 
 
 class ImageClassifierDataModule(BaseDataModule):
-    """为 ``fit`` / ``validate`` / ``test`` / ``predict`` 各阶段挂载 ``ImageClassifierDataset``。
+    """为各阶段挂上按框裁剪的图像分类数据集。
 
-    - 训练、验证、测试通常共用 ``key_map``。必须传入，并且映出 ``img_path`` 和框列。
-    - 预测 CSV 往往没有类别列，应通过 ``predict_key_map`` 传入与预测表头匹配的映射。
-      省略时沿用 ``key_map``。预测表同样要有框列。
-    - ``norm_mean`` / ``norm_std`` 传给 Dataset，供 ``convert_img_from_tensor_to_numpy`` 等反标准化
-      可视化路径使用。
-    - ``class_groups`` 决定训练 id。不传则 CSV 里出现的类别全部训练。
-      绘图名称从有类别列的 CSV 推导。预测表没有类别列时，用同一次 ``setup`` 里训练集推导出的那份；
-      单独 ``predict``、训练集尚未建立时，预测图上的名字是数字 id。
-    - ``background_ratio`` 只加在训练集上。验证、测试和预测为 0。
-      训练模块在每个 epoch 开始取 batch 之前调用训练集的 ``refresh_background``。
-    - ``ImageClassifierFromDetectBoxDataModule`` 与本类使用同一个数据集，保留给已有配置的类路径。
+    训练、验证、测试共用 key_map，并且必须映出图像路径和框列。
+    预测表没有类别列时，绘图名称用同一次 setup 里训练集推导出的那份。
+    背景块只加在训练集上。
+
+    Methods:
+        setup: 按 stage 建分类数据集。
+        predict_dataloader: 带分类 collate 的预测 DataLoader。
+
+    Attributes:
+        key_map: 训练、验证、测试的列名映射。必须包含框列。
+        predict_key_map: 预测表的列名映射。None 时沿用 key_map。
+        norm_mean: 可视化反归一化的均值。
+        norm_std: 可视化反归一化的方差。
+        class_groups: 训练 id 到原始 class_id。None 表示 CSV 里的类别全部训练。
+        box_scale: 裁剪前按中心外扩的倍数。
+        min_side_px: 短边小于该像素的框丢掉。
+        background_ratio: 相对正样本数的背景块比例，只用于训练集。
+        background_iou: 背景块与禁区的重叠达到该值则重抽。
+
+    Note:
+        stage 为 None 时，fit 和 validate 都会建验证集，后一次覆盖前一次。
+        单独 predict、训练集尚未建立时，预测图上的名字是数字 id。
+        训练模块在每个 epoch 开始取 batch 之前调用训练集的 refresh_background。
+        整图框外扩后会被图像边界裁回整张图。
     """
 
     def __init__(
@@ -34,30 +57,21 @@ class ImageClassifierDataModule(BaseDataModule):
         background_ratio: float = 0.0,
         background_iou: float = 0.3,
         **kwargs,
-    ):
-        """
-        Parameters
-        ----------
-        key_map
-            训练 / 验证 / 测试 CSV 的列名映射。必须传入，且包含框列。
-        predict_key_map
-            预测 CSV 的列名映射；常比 ``key_map`` 少标签相关项，仍须包含框列。
-        norm_mean, norm_std
-            与训练时 Normalize 一致的均值、方差，用于 tensor→numpy 可视化时的反标准化。
-        class_groups
-            ``{训练 id: [原始 class_id, ...]}``，交给各有标签的 Dataset。
-            值为 ``background`` 的项没有 CSV 行。``None`` 表示全部训练。
-        box_scale
-            裁剪前按中心外扩的倍数。整图框外扩后会被图像边界裁回整张图。
-        min_side_px
-            短边小于该像素的框丢掉。整图要保留全部图片时写 0。
-        background_ratio
-            相对正样本数的背景块比例，只用于训练集。
-        background_iou
-            背景块与禁区的重叠达到该值则重抽。重叠含 IoU 和互相覆盖的比例。
-        **kwargs
-            交给 ``BaseDataModule.__init__``（各阶段 ``*_csv_paths``、``transform_*``、
-            ``batch_size``、``num_workers`` 等）。
+    ) -> None:
+        """记下列映射、类别分组和裁剪参数。
+
+        Args:
+            key_map: 训练、验证、测试的列名映射。必须传入，且包含框列。
+            predict_key_map: 预测表的列名映射。None 时沿用 key_map。仍须包含框列。
+            norm_mean: 与训练 Normalize 一致的均值。None 表示可视化时不反标准化。
+            norm_std: 与 norm_mean 对应的方差。
+            class_groups: 训练 id 到原始 class_id 列表。值为 background 的项没有 CSV 行。
+                None 表示全部训练。
+            box_scale: 裁剪前按中心外扩的倍数。
+            min_side_px: 短边小于该像素的框丢掉。整图要保留全部图片时写 0。
+            background_ratio: 相对正样本数的背景块比例，只用于训练集。
+            background_iou: 背景块与禁区的重叠达到该值则重抽。重叠含 IoU 和互相覆盖的比例。
+            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch 和 worker。
         """
         super().__init__(**kwargs)
         self.key_map = key_map
@@ -70,12 +84,16 @@ class ImageClassifierDataModule(BaseDataModule):
         self.background_ratio = float(background_ratio)
         self.background_iou = float(background_iou)
 
-    def setup(self, stage=None):
-        """按 Lightning ``stage`` 创建对应 Dataset；``stage is None`` 时构建全部阶段所用数据集。
+    def setup(self, stage: str | None = None) -> None:
+        """按 stage 建分类数据集。stage 为空时四个阶段都建。
 
-        ``fit`` 与 ``validate`` 分支均会构造 ``val_dataset``（前者在完整训练流程中一并准备验证集；
-        单独 ``trainer.validate`` 时走 ``validate``）。``stage is None``（如部分 CLI 流程）下各 ``if``
-        均可能执行，验证集会被构造两次，结果等价。
+        Args:
+            stage: ``fit``、``validate``、``test``、``predict`` 之一。None 表示全部。
+
+        Raises:
+            FileNotFoundError: CSV 不存在。
+            ValueError: key_map 为空、缺少框列，或筛完没有样本。
+            ValueError: background_ratio 大于 0，但分组里没有 background。
         """
         if stage == "fit" or stage is None:
             self.train_dataset = self._make_classifier_dataset(
@@ -114,10 +132,24 @@ class ImageClassifierDataModule(BaseDataModule):
                 map_class_id_to_class_name=self._class_names_for_predict(),
             )
 
+    def predict_dataloader(self):
+        """带分类 collate 的预测 DataLoader。
+
+        Returns:
+            不打乱，batch 与训练相同。
+        """
+        return DataLoader(
+            self.pred_dataset,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
+        )
+
     def _make_classifier_dataset(
         self, csv_paths, key_map, transform, *, for_train: bool = False, map_class_id_to_class_name=None
     ):
-        """训练集按 ``background_ratio`` 追加背景行，其余阶段比例为 0。"""
+        """训练集按 background_ratio 追加背景行，其余阶段比例为 0。"""
         return ImageClassifierDataset(
             csv_paths,
             key_map=key_map,
@@ -133,21 +165,16 @@ class ImageClassifierDataModule(BaseDataModule):
         )
 
     def _class_names_for_predict(self) -> Optional[dict[int, str]]:
-        """预测表没有类别列时的绘图名称。只使用同一次 ``setup`` 里训练集推导出的那份。"""
+        """预测表没有类别列时，返回同一次 setup 里训练集推导出的名称。"""
         train = self.train_dataset
         if train is not None and train.map_class_id_to_class_name:
             return dict(train.map_class_id_to_class_name)
         return None
 
-    def predict_dataloader(self):
-        return DataLoader(
-            self.pred_dataset,
-            batch_size=self.batch_size,
-            shuffle=False,
-            num_workers=self.num_workers,
-            collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
-        )
-
 
 class ImageClassifierFromDetectBoxDataModule(ImageClassifierDataModule):
-    """与 ``ImageClassifierDataModule`` 相同，保留给已有框实验配置的类路径。"""
+    """按框裁剪的图像分类。已有实验配置用这个类路径。
+
+    Note:
+        行为与 ImageClassifierDataModule 相同。配置里的 class_path 指向本类。
+    """

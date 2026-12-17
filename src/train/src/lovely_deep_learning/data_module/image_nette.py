@@ -9,11 +9,11 @@
 """
 
 import logging
+import tarfile
+import urllib.request
 from pathlib import Path
 from typing import List
 
-import urllib.request
-import tarfile
 import pandas as pd
 from PIL import Image
 
@@ -36,13 +36,40 @@ _LABELED_COLUMNS = (
 _PREDICT_COLUMNS = ("path_img", "cx", "cy", "w", "h", "img_w", "img_h")
 
 
-def _image_wh(path: Path) -> tuple[int, int]:
-    """返回图像的像素宽高。只读文件头。"""
-    with Image.open(path) as image:
-        width, height = image.size
-    if width <= 0 or height <= 0:
-        raise ValueError(f"图像尺寸无效：{path}")
-    return int(width), int(height)
+def generate_imagenette_csvs(dataset_dir, *, overwrite: bool = False) -> None:
+    """扫描图像，在 dataset_dir 的父目录写 train、val、predict CSV。
+
+    path_img 相对 CSV 所在目录。train 与 val 含类别列，predict 只有路径和框列，图像来自 val。
+    三个 CSV 都在且 overwrite 为 False 时跳过。
+
+    Args:
+        dataset_dir: 含 train/、val/ 的 ImageNette 根目录。
+        overwrite: 为 True 时重新生成已存在的 CSV。
+
+    Raises:
+        FileNotFoundError: dataset_dir、train 或 val 目录不存在。
+        ValueError: 某张图像的宽或高不是正数。
+    """
+    dataset_dir = Path(dataset_dir).expanduser()
+    if not dataset_dir.is_dir():
+        raise FileNotFoundError(f"ImageNette dataset_dir 不存在：{dataset_dir}")
+    output_dir = dataset_dir.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+    csv_paths = [output_dir / name for name in ("train.csv", "val.csv", "predict.csv")]
+    if not overwrite and all(path.is_file() for path in csv_paths):
+        logger.info("ImageNette CSV 已存在，跳过生成：%s", ", ".join(str(path) for path in csv_paths))
+        return
+    class_to_idx = _class_name_to_idx(dataset_dir)
+    if not (dataset_dir / "val").is_dir():
+        raise FileNotFoundError(f"ImageNette val 目录不存在：{dataset_dir / 'val'}")
+    tables = (
+        (_LABELED_COLUMNS, _split_rows(dataset_dir, "train", class_to_idx, with_label=True)),
+        (_LABELED_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=True)),
+        (_PREDICT_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=False)),
+    )
+    for csv_path, (columns, rows) in zip(csv_paths, tables):
+        pd.DataFrame(rows, columns=list(columns)).to_csv(csv_path, index=False)
+        logger.info("已写入 %s，%d 行", csv_path, len(rows))
 
 
 def _class_name_to_idx(dataset_dir: Path) -> dict[str, int]:
@@ -82,63 +109,31 @@ def _split_rows(dataset_dir: Path, split: str, class_to_idx: dict[str, int], *, 
     return rows
 
 
-def generate_imagenette_csvs(dataset_dir, *, overwrite: bool = False) -> None:
-    """扫描图像，在 ``dataset_dir`` 的父目录写 train、val、predict CSV。
-
-    ``path_img`` 相对 CSV 所在目录。train 与 val 含类别列，predict 只有路径和框列，图像来自 val。
-    三个 CSV 都在且 ``overwrite`` 为 False 时跳过。
-
-    Args:
-        dataset_dir: 含 ``train/``、``val/`` 的 ImageNette 根目录。
-        overwrite: 为 True 时重新生成已存在的 CSV。
-
-    Raises:
-        FileNotFoundError: ``dataset_dir``、train 或 val 目录不存在。
-        ValueError: 某张图像的宽或高不是正数。
-    """
-    dataset_dir = Path(dataset_dir).expanduser()
-    if not dataset_dir.is_dir():
-        raise FileNotFoundError(f"ImageNette dataset_dir 不存在：{dataset_dir}")
-    output_dir = dataset_dir.parent
-    output_dir.mkdir(parents=True, exist_ok=True)
-    csv_paths = [output_dir / name for name in ("train.csv", "val.csv", "predict.csv")]
-    if not overwrite and all(path.is_file() for path in csv_paths):
-        logger.info("ImageNette CSV 已存在，跳过生成：%s", ", ".join(str(path) for path in csv_paths))
-        return
-    class_to_idx = _class_name_to_idx(dataset_dir)
-    if not (dataset_dir / "val").is_dir():
-        raise FileNotFoundError(f"ImageNette val 目录不存在：{dataset_dir / 'val'}")
-    tables = (
-        (_LABELED_COLUMNS, _split_rows(dataset_dir, "train", class_to_idx, with_label=True)),
-        (_LABELED_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=True)),
-        (_PREDICT_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=False)),
-    )
-    for csv_path, (columns, rows) in zip(csv_paths, tables):
-        pd.DataFrame(rows, columns=list(columns)).to_csv(csv_path, index=False)
-        logger.info("已写入 %s，%d 行", csv_path, len(rows))
+def _image_wh(path: Path) -> tuple[int, int]:
+    """只读文件头，返回图像的像素宽高。"""
+    with Image.open(path) as image:
+        width, height = image.size
+    if width <= 0 or height <= 0:
+        raise ValueError(f"图像尺寸无效：{path}")
+    return int(width), int(height)
 
 
 class ImageNetteDataModule(ImageClassifierDataModule):
-    """ImageNette 2-320：下载数据、生成 CSV，并沿用图像分类 DataModule 的训练 / 验证 / 测试 / 预测流程。
+    """下载 ImageNette 2-320，生成带全图框的 CSV，再沿用图像分类流程。
 
-    使用顺序
-    --------
-    1. 构造时传入 ``dataset_dir`` 以及各阶段 CSV 路径、``transform_*``、``key_map`` 等（见下方参数）。
-    2. ``trainer.fit`` 之前 Lightning 会调用 ``prepare_data``：若 ``dataset_dir`` 不存在则下载并解压，
-       然后在 ``dataset_dir.parent`` 下写入 train/val/predict 三个 CSV。类别 id 按 ``train`` 下文件夹名字典序分配。
-       整张图写成 ``cx=cy=0.5``、``w=h=1``，``img_w`` 与 ``img_h`` 读图像文件。三个 CSV 都在则跳过生成。
-    3. ``setup`` 由父类完成，按 CSV 构建 ``ImageClassifierDataset``。
+    prepare_data 在 dataset_dir 不存在时下载并解压，然后在其父目录写三个 CSV。
+    类别 id 按 train 下文件夹名字典序。整张图写成 cx=cy=0.5、w=h=1。
 
-    路径约定
-    --------
-    - ``dataset_dir`` 默认为 ``datasets/IMAGENETTE/imagenette2-320``，即内含 ``train/``、``val/``
-      类别子目录的根目录（与 fast.ai 发布的目录结构一致）。
-    - 生成的 CSV 中 ``path_img`` 为相对路径（如 ``imagenette2-320/train/...``），相对 **CSV 文件所在目录**
-      解析；因此 YAML 里 ``train_csv_paths`` 等应列为 ``datasets/IMAGENETTE/train.csv`` 这类与解压布局
-      一致的路径。
+    Methods:
+        prepare_data: 下载、解压，并生成或跳过 CSV。
 
-    构造参数见 ``__init__``（显式列出 ``BaseDataModule`` / ``ImageClassifierDataModule`` 的全部字段，
-    便于类型检查与 IDE 补全）。类别 id 按 ``train`` 下类别文件夹名字典序分配。
+    Attributes:
+        dataset_dir: 含 train/、val/ 的 ImageNette 根目录。
+
+    Note:
+        path_img 相对 CSV 所在目录，形如 imagenette2-320/train/...。
+        三个 CSV 都在则跳过生成。tar 下载到 dataset_dir 的父目录。
+        key_map 必须包含框列。整图默认 min_side_px 为 0、background_ratio 为 0。
     """
 
     def __init__(
@@ -163,25 +158,30 @@ class ImageNetteDataModule(ImageClassifierDataModule):
         background_ratio: float = 0.0,
         background_iou: float = 0.3,
         dataset_dir="datasets/IMAGENETTE/imagenette2-320",
-    ):
-        """
-        Parameters
-        ----------
-        train_csv_paths, val_csv_paths, test_csv_paths, predict_csv_paths
-            各阶段 CSV 路径列表；须与 ``prepare_data`` 生成文件位置一致。详见 ``BaseDataModule``。
-        transform_train, transform_val
-            训练、验证集变换。详见 ``BaseDataModule``。
-        transform_test, transform_predict
-            测试、预测变换；默认 ``None`` 时父类回退为 ``transform_val``。
-        batch_size, num_workers
-            各 ``DataLoader`` 批量与 worker 数。
-        key_map, predict_key_map, norm_mean, norm_std, class_groups
-            图像分类 DataModule 与 Dataset 共用配置；语义见 ``ImageClassifierDataModule``。
-            ``key_map`` 必须包含框列。整图 CSV 的框是 ``cx=cy=0.5``、``w=h=1``。
-        box_scale, min_side_px, background_ratio, background_iou
-            裁剪和背景参数。整图默认 ``min_side_px=0``、``background_ratio=0``。
-        dataset_dir : str or pathlib.Path
-            ImageNette 解压后的根目录（含 ``train/``、``val/``）。tar 下载至其父目录，CSV 亦写在父目录下。
+    ) -> None:
+        """记下分类配置和 ImageNette 根目录。
+
+        Args:
+            train_csv_paths: 训练集 CSV。须与 prepare_data 写出的位置一致。
+            val_csv_paths: 验证集 CSV。
+            test_csv_paths: 测试集 CSV。
+            predict_csv_paths: 预测集 CSV。
+            transform_train: 训练集变换。
+            transform_val: 验证集变换。
+            transform_test: 测试集变换。None 时沿用 transform_val。
+            transform_predict: 预测集变换。None 时沿用 transform_val。
+            batch_size: 各 DataLoader 的 batch。
+            num_workers: DataLoader 的 worker 数。
+            key_map: 列名映射，必须包含框列。整图框是 cx=cy=0.5、w=h=1。
+            predict_key_map: 预测表列名映射。None 时沿用 key_map。
+            norm_mean: 可视化反归一化的均值。
+            norm_std: 可视化反归一化的方差。
+            class_groups: 训练 id 到原始 class_id。None 表示全部训练。
+            box_scale: 裁剪前按中心外扩的倍数。
+            min_side_px: 短边小于该像素的框丢掉。整图默认 0。
+            background_ratio: 训练集背景块比例。整图默认 0。
+            background_iou: 背景块与禁区的重叠达到该值则重抽。
+            dataset_dir: 含 train/、val/ 的根目录。tar 和 CSV 写在其父目录。
         """
         super().__init__(
             key_map=key_map,
@@ -206,27 +206,24 @@ class ImageNetteDataModule(ImageClassifierDataModule):
         )
         self.dataset_dir = Path(dataset_dir)
 
-    def prepare_data(self):
-        """下载并解压 ImageNette 2-320（若 ``dataset_dir`` 尚不存在），再生成或跳过已存在的 CSV。
+    def prepare_data(self) -> None:
+        """下载并解压 ImageNette 2-320，再生成 CSV。目录已在则跳过下载。
 
-        解压目录为 ``dataset_dir`` 的父目录；``self.dataset_dir`` 指向含 ``train``/``val`` 的数据根。
+        Raises:
+            FileNotFoundError: 解压后的 train 或 val 目录不存在。
+            ValueError: 某张图像的宽或高不是正数。
         """
         parent_dir = self.dataset_dir.parent
         parent_dir.mkdir(parents=True, exist_ok=True)
-
         imagenette_url = "https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-320.tgz"
         imagenette_tar = parent_dir / "imagenette2-320.tgz"
-
         if not self.dataset_dir.exists():
-            print(f"Downloading ImageNette dataset to {imagenette_tar} ...")
+            logger.info("下载 ImageNette 到 %s", imagenette_tar)
             urllib.request.urlretrieve(imagenette_url, str(imagenette_tar))
-
-            print(f"Extracting {imagenette_tar} ...")
+            logger.info("解压 %s", imagenette_tar)
             with tarfile.open(imagenette_tar, "r:gz") as tar:
-                tar.extractall(path=str(parent_dir))  # 解压到父目录
-
-            print("Download and extraction complete.")
+                tar.extractall(path=str(parent_dir))
+            logger.info("ImageNette 下载并解压完成")
         else:
-            print("ImageNette dataset already exists, skipping download.")
-
+            logger.info("ImageNette 已存在，跳过下载")
         generate_imagenette_csvs(self.dataset_dir)

@@ -1,22 +1,48 @@
+# -*- coding: utf-8 -*-
+"""
+@File    :   object_detect.py
+@Time    :   2026/12/17
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   为目标检测各阶段挂上 ObjectDetectDataset。
+"""
+
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 from torch.utils.data import DataLoader
 
-from .base import BaseDataModule
 from ..dataset.object_detect import ObjectDetectDataset
 from ..utils.sample_filter import load_map_class_id_to_class_name_from_csv
+from .base import BaseDataModule
 
 
 class ObjectDetectDataModule(BaseDataModule):
-    """为 ``fit`` / ``validate`` / ``test`` / ``predict`` 各阶段挂载 ``ObjectDetectDataset``。
+    """为 fit、validate、test、predict 挂上目标检测数据集。
 
-    - 训练、验证、测试通常共用 ``key_map``（与带标签 CSV 表头一致，须含图像与 YOLO 标签路径列）。
-    - 预测 CSV 往往仅有图像路径列，应通过 ``predict_key_map`` 传入与预测表头匹配的映射；
-      若为 ``None``，须保证 ``ObjectDetectDataset`` 默认 ``key_map`` 与 CSV 表头可对应。
-    - ``norm_mean`` / ``norm_std`` 传给 Dataset，供 ``convert_img_from_tensor_to_numpy`` 等反标准化
-      可视化路径使用。
+    训练、验证、测试共用 key_map。预测表常常只有图像路径，用 predict_key_map。
+    拼图只加在训练集上。类别映射在 setup 时解析，构造时只记下原始值。
+
+    Methods:
+        setup: 按 stage 建检测数据集，并解析类别映射。
+        predict_dataloader: 带检测 collate 的预测 DataLoader。
+
+    Attributes:
+        key_map: 训练、验证、测试 CSV 的列名映射。None 用数据集默认映射。
+        predict_key_map: 预测 CSV 的列名映射。None 时按传入值交给数据集。
+        map_class_id_to_class_name: 类别 id 到名称。setup 之前是空字典。
+        norm_mean: 可视化反归一化的均值。
+        norm_std: 可视化反归一化的方差。
+        mosaic: 训练集拼图概率，0 到 1。
+        mosaic_size: 拼图前每张图的长边。只在 mosaic 大于 0 时使用。
+        channels: 读图通道数，1 或 3。
+
+    Note:
+        stage 为 None 时，fit 和 validate 都会建验证集，后一次覆盖前一次，结果相同。
+        映射若是 CSV 路径，setup 时文件必须已经存在。
+        norm_mean 和 norm_std 供 tensor 转 numpy 时反标准化，不参与读样本。
     """
 
     def __init__(
@@ -30,31 +56,19 @@ class ObjectDetectDataModule(BaseDataModule):
         mosaic_size: int = 640,
         channels: int = 3,
         **kwargs,
-    ):
-        """
-        Parameters
-        ----------
-        key_map
-            训练 / 验证 / 测试 CSV 的列名映射；``None`` 时使用 ``ObjectDetectDataset`` 内置默认。
-        predict_key_map
-            预测 CSV 的列名映射；常比 ``key_map`` 少 ``object_label_path`` 等项。
-        map_class_id_to_class_name
-            ``None`` / ``dict`` / 指向 CSV 的 ``str``（表头须含 ``class_id``、``class_name``）。
-            原始值保存在 ``_map_class_id_to_class_name_spec``；在 ``setup`` 中解析为 ``dict`` 并写入
-            ``map_class_id_to_class_name`` 后传给各 Dataset（``str`` 路径须已存在，通常由子类
-            ``prepare_data`` 生成）。构造后、``setup`` 前请勿依赖 ``map_class_id_to_class_name``。
-        norm_mean, norm_std
-            与训练时 Normalize 一致的均值、方差，用于 tensor→numpy 可视化时的反标准化。
-        mosaic
-            训练集拼图概率，0 到 1。验证、测试、预测固定为 0。
-        mosaic_size
-            拼图前每张图的长边。只在 ``mosaic > 0`` 时使用。
-        channels
-            训练、验证、测试、预测的读图通道数，1 或 3。
-        **kwargs
-            交给 ``BaseDataModule.__init__``（各阶段 ``*_csv_paths``、``transform_*``、
-            ``batch_size``、``num_workers`` 等）。拼图在训练集 Dataset 内完成，
-            ``transform_train`` 只处理拼完后的一张图。
+    ) -> None:
+        """记下检测配置。类别映射留到 setup 再解析。
+
+        Args:
+            key_map: 训练、验证、测试的列名映射。None 用数据集默认映射。
+            predict_key_map: 预测表的列名映射。常比 key_map 少标签列。
+            map_class_id_to_class_name: None、id 到名称的 dict，或含 class_id、class_name 的 CSV 路径。
+            norm_mean: 与训练 Normalize 一致的均值。None 表示可视化时不反标准化。
+            norm_std: 与 norm_mean 对应的方差。
+            mosaic: 训练集拼图概率，0 到 1。验证、测试、预测固定为 0。
+            mosaic_size: 拼图前每张图的长边。
+            channels: 读图通道数，1 或 3。
+            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch 和 worker。
         """
         super().__init__(**kwargs)
         self.key_map = key_map
@@ -67,103 +81,117 @@ class ObjectDetectDataModule(BaseDataModule):
         self.mosaic_size = int(mosaic_size)
         self.channels = int(channels)
 
-    def setup(self, stage=None):
-        """按 Lightning ``stage`` 创建对应 Dataset；``stage is None`` 时构建全部阶段所用数据集。
+    def setup(self, stage: str | None = None) -> None:
+        """按 stage 建检测数据集。stage 为空时四个阶段都建。
 
-        ``fit`` 与 ``validate`` 分支均会构造 ``val_dataset``（前者在完整训练流程中一并准备验证集；
-        单独 ``trainer.validate`` 时走 ``validate``）。``stage is None``（如部分 CLI 流程）下各 ``if``
-        均可能执行，验证集会被构造两次，结果等价。
+        Args:
+            stage: ``fit``、``validate``、``test``、``predict`` 之一。None 表示全部。
+
+        Raises:
+            FileNotFoundError: 类别映射 CSV 不存在。
+            TypeError: map_class_id_to_class_name 不是 None、dict 或 CSV 路径。
+            FileNotFoundError: 样本 CSV 不存在。
         """
         self.map_class_id_to_class_name = self._resolve_map_class_id_spec(
             self._map_class_id_to_class_name_spec
         )
         if stage == "fit" or stage is None:
-            self.train_dataset = ObjectDetectDataset(
-                self.train_csv_paths,
-                key_map=self.key_map,
-                transform=self.transform_train,
-                map_class_id_to_class_name=self.map_class_id_to_class_name,
-                norm_mean=self.norm_mean,
-                norm_std=self.norm_std,
-                batch_size=self.batch_size,
-                mosaic=self.mosaic,
-                mosaic_size=self.mosaic_size,
-                channels=self.channels,
-            )
-            self.val_dataset = ObjectDetectDataset(
-                self.val_csv_paths,
-                key_map=self.key_map,
-                transform=self.transform_val,
-                map_class_id_to_class_name=self.map_class_id_to_class_name,
-                norm_mean=self.norm_mean,
-                norm_std=self.norm_std,
-                batch_size=self.val_batch_size,
-                channels=self.channels,
-            )
+            self._setup_fit()
         if stage == "validate" or stage is None:
-            self.val_dataset = ObjectDetectDataset(
+            self.val_dataset = self._make_dataset(
                 self.val_csv_paths,
-                key_map=self.key_map,
-                transform=self.transform_val,
-                map_class_id_to_class_name=self.map_class_id_to_class_name,
-                norm_mean=self.norm_mean,
-                norm_std=self.norm_std,
+                self.key_map,
+                self.transform_val,
                 batch_size=self.val_batch_size,
-                channels=self.channels,
             )
         if stage == "test" or stage is None:
-            self.test_dataset = ObjectDetectDataset(
+            self.test_dataset = self._make_dataset(
                 self.test_csv_paths,
-                key_map=self.key_map,
-                transform=self.transform_test,
-                map_class_id_to_class_name=self.map_class_id_to_class_name,
-                norm_mean=self.norm_mean,
-                norm_std=self.norm_std,
+                self.key_map,
+                self.transform_test,
                 batch_size=self.test_batch_size,
-                channels=self.channels,
             )
         if stage == "predict" or stage is None:
-            self.pred_dataset = ObjectDetectDataset(
+            self.pred_dataset = self._make_dataset(
                 self.predict_csv_paths,
                 self.predict_key_map,
-                transform=self.transform_predict,
-                map_class_id_to_class_name=self.map_class_id_to_class_name,
-                norm_mean=self.norm_mean,
-                norm_std=self.norm_std,
-                channels=self.channels,
+                self.transform_predict,
             )
+
+    def predict_dataloader(self):
+        """带检测 collate 的预测 DataLoader。
+
+        Returns:
+            不打乱。collate 写入 img；有标注时写入 batch_idx。
+        """
+        return DataLoader(
+            self.pred_dataset,
+            collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
+            **self._dataloader_kwargs(shuffle=False),
+        )
 
     @staticmethod
     def _resolve_map_class_id_spec(spec: Any) -> dict[int, str]:
-        """``setup`` 使用：``None`` / ``dict`` / 已存在的 CSV 路径 → id→类别名；路径不存在则报错。"""
+        """把 None、dict 或已存在的 CSV 解析成类别 id 到名称。路径不存在则报错。"""
         if spec is None:
             return {}
         if isinstance(spec, dict):
             return {int(k): str(v) for k, v in spec.items()}
         if isinstance(spec, str):
-            p = Path(spec).expanduser()
-            if not p.is_file():
+            path = Path(spec).expanduser()
+            if not path.is_file():
                 raise FileNotFoundError(
                     "map_class_id_to_class_name 指定的 CSV 不存在（须先成功执行 prepare_data 或修正路径）："
-                    f" {p}"
+                    f" {path}"
                 )
-            return load_map_class_id_to_class_name_from_csv(p)
+            return load_map_class_id_to_class_name_from_csv(path)
         raise TypeError(
             "map_class_id_to_class_name 须为 None、dict 或 str（CSV 路径），"
             f"收到 {type(spec)!r}"
         )
 
+    def _setup_fit(self) -> None:
+        """fit 时建训练集和验证集。只有训练集带上拼图参数。"""
+        self.train_dataset = self._make_dataset(
+            self.train_csv_paths,
+            self.key_map,
+            self.transform_train,
+            batch_size=self.batch_size,
+            mosaic=self.mosaic,
+            mosaic_size=self.mosaic_size,
+        )
+        self.val_dataset = self._make_dataset(
+            self.val_csv_paths,
+            self.key_map,
+            self.transform_val,
+            batch_size=self.val_batch_size,
+        )
+
+    def _make_dataset(self, csv_paths, key_map, transform, **kwargs):
+        """用当前类别映射、归一化和通道数建一份检测数据集。"""
+        return ObjectDetectDataset(
+            csv_paths,
+            key_map=key_map,
+            transform=transform,
+            map_class_id_to_class_name=self.map_class_id_to_class_name,
+            norm_mean=self.norm_mean,
+            norm_std=self.norm_std,
+            channels=self.channels,
+            **kwargs,
+        )
+
+
     @staticmethod
     def _map_spec_effective_for_csv_generation(spec: Any) -> dict[int, str]:
-        """仅 ``prepare_data`` 内生成 CSV 时用：路径上文件尚未写出时当作无映射 ``{}``。"""
+        """生成 CSV 时解析类别映射，路径上的文件还不存在时当作空映射。"""
         if spec is None:
             return {}
         if isinstance(spec, dict):
             return {int(k): str(v) for k, v in spec.items()}
         if isinstance(spec, str):
-            p = Path(spec).expanduser()
-            if p.is_file():
-                return load_map_class_id_to_class_name_from_csv(p)
+            path = Path(spec).expanduser()
+            if path.is_file():
+                return load_map_class_id_to_class_name_from_csv(path)
             return {}
         raise TypeError(
             "map_class_id_to_class_name 须为 None、dict 或 str（CSV 路径），"
@@ -174,15 +202,6 @@ class ObjectDetectDataModule(BaseDataModule):
     def _write_map_class_id_to_class_name_csv(
         path: Path, class_name_to_idx: dict[str, int]
     ) -> None:
-        """将 ``{class_name: class_id}`` 写成表头为 ``class_id``, ``class_name`` 的 CSV。"""
+        """把类别名到 id 写成表头为 class_id、class_name 的 CSV。"""
         rows = sorted((idx, name) for name, idx in class_name_to_idx.items())
-        pd.DataFrame(rows, columns=["class_id", "class_name"]).to_csv(
-            path, index=False)
-
-    def predict_dataloader(self):
-        """与训练/验证/测试一致，使用 ``ObjectDetectDataset`` 的 ``collate_fn``（写入 ``img``；有 GT 时写入 ``batch_idx``）。"""
-        return DataLoader(
-            self.pred_dataset,
-            collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
-            **self._dataloader_kwargs(shuffle=False),
-        )
+        pd.DataFrame(rows, columns=["class_id", "class_name"]).to_csv(path, index=False)

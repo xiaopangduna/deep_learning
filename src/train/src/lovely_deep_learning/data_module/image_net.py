@@ -1,3 +1,14 @@
+# -*- coding: utf-8 -*-
+"""
+@File    :   image_net.py
+@Time    :   2026/12/17
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   按 ILSVRC 列表生成 ImageNet 分类 CSV。不下载、不读 JPEG。
+"""
+
+import logging
 import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -7,51 +18,75 @@ import pandas as pd
 
 from .image_classifier import ImageClassifierDataModule
 
+logger = logging.getLogger(__name__)
+
 _REL_DATA = Path("ILSVRC/Data/CLS-LOC")
 _REL_ANN = Path("ILSVRC/Annotations/CLS-LOC")
 _REL_SETS = Path("ILSVRC/ImageSets/CLS-LOC")
 
 
 def generate_imagenet_csvs(dataset_dir, *, overwrite: bool = False) -> None:
-    """按 ILSVRC ImageSets 与 val XML 在 ``dataset_dir`` 下写 train/val/test/predict CSV。
+    """按 ImageSets 和 val XML 在 dataset_dir 下写 train、val、test、predict CSV。
 
-    不读取 JPEG。``dataset_dir/ILSVRC`` 可以是指向官方树的软链接。``path_img`` 仍相对
-    ``dataset_dir``，不把链接展开进 CSV。四个 CSV 都在且 ``overwrite`` 为 False 时跳过写入，
-    但仍检查 ImageSets 与 val 标注。
+    不读取 JPEG。dataset_dir/ILSVRC 可以是软链接。path_img 仍相对 dataset_dir。
+    四个 CSV 都在且 overwrite 为 False 时跳过写入，但仍检查 ImageSets 和 val 标注。
+
+    Args:
+        dataset_dir: 含 ILSVRC/ 的目录。CSV 写在这一层。
+        overwrite: 为 True 时重新生成已存在的 CSV。
+
+    Raises:
+        FileNotFoundError: dataset_dir 不存在。
+        FileNotFoundError: ILSVRC 软链接断开。
+        FileNotFoundError: 缺少 val 标注目录或 ImageSets 文件。
     """
     root = Path(dataset_dir).expanduser().resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"ImageNet dataset_dir not found: {root}")
     _check_ilsvrc_link(root)
     _require_imagenet_metadata(root)
-
-    train_csv_path = root / "train.csv"
-    val_csv_path = root / "val.csv"
-    test_csv_path = root / "test.csv"
-    predict_csv_path = root / "predict.csv"
-    if (
-        not overwrite
-        and train_csv_path.exists()
-        and val_csv_path.exists()
-        and test_csv_path.exists()
-        and predict_csv_path.exists()
-    ):
-        print("============================================================================")
-        print("ImageNetDataModule: CSV files already exist, skipping generation:")
-        print(f"  - {train_csv_path}")
-        print(f"  - {val_csv_path}")
-        print(f"  - {test_csv_path}")
-        print(f"  - {predict_csv_path}")
-        print("============================================================================")
+    csv_paths = _imagenet_csv_paths(root)
+    if not overwrite and all(path.exists() for path in csv_paths):
+        _log_imagenet_csvs("已存在，跳过生成", csv_paths)
         return
 
-    val_ann_dir = root / _REL_ANN / "val"
     sets_dir = root / _REL_SETS
     synset_to_idx = _class_synset_to_idx(sets_dir / "train_cls.txt")
+    train_rows = _train_rows(sets_dir / "train_cls.txt", synset_to_idx)
+    val_rows, skipped_val = _val_rows(sets_dir / "val.txt", root / _REL_ANN / "val", synset_to_idx)
+    if skipped_val:
+        logger.warning("跳过 %d 条 val（XML 缺失、解析失败或未知 synset）", skipped_val)
+    test_rows = _test_rows(sets_dir / "test.txt")
+    _write_imagenet_tables(csv_paths, train_rows, val_rows, test_rows)
+    counts = (len(train_rows), len(val_rows), len(test_rows), len(test_rows))
+    _log_imagenet_csvs("已写入", csv_paths, counts)
 
-    train_rows = []
-    with open(sets_dir / "train_cls.txt", "r", encoding="utf-8") as f:
-        for line in f:
+
+def _imagenet_csv_paths(root: Path) -> tuple[Path, Path, Path, Path]:
+    """返回 train、val、test、predict 四个 CSV 路径。"""
+    return (
+        root / "train.csv",
+        root / "val.csv",
+        root / "test.csv",
+        root / "predict.csv",
+    )
+
+
+def _log_imagenet_csvs(action: str, csv_paths: tuple[Path, ...], counts: tuple[int, ...] | None = None) -> None:
+    """记下四份 CSV 是跳过还是写入。"""
+    if counts is None:
+        detail = ", ".join(str(path) for path in csv_paths)
+        logger.info("ImageNet CSV %s：%s", action, detail)
+        return
+    for path, count in zip(csv_paths, counts):
+        logger.info("%s %s，%d 行", action, path, count)
+
+
+def _train_rows(train_cls_txt: Path, synset_to_idx: dict[str, int]) -> list[dict]:
+    """按 train_cls.txt 写训练行。未知 synset 跳过。"""
+    rows = []
+    with open(train_cls_txt, "r", encoding="utf-8") as handle:
+        for line in handle:
             line = line.strip()
             if not line:
                 continue
@@ -59,76 +94,81 @@ def generate_imagenet_csvs(dataset_dir, *, overwrite: bool = False) -> None:
             synset, _, _ = rel.partition("/")
             if synset not in synset_to_idx:
                 continue
-            rel_jpeg = f"{_REL_DATA.as_posix()}/train/{rel}.JPEG"
-            train_rows.append(
+            rows.append(
                 {
-                    "path_img": rel_jpeg,
+                    "path_img": f"{_REL_DATA.as_posix()}/train/{rel}.JPEG",
                     "class_name": synset,
                     "class_id": synset_to_idx[synset],
                 }
             )
+    return rows
 
-    val_rows = []
-    skipped_val = 0
-    with open(sets_dir / "val.txt", "r", encoding="utf-8") as f:
-        for line in f:
+
+def _val_rows(val_txt: Path, val_ann_dir: Path, synset_to_idx: dict[str, int]) -> tuple[list[dict], int]:
+    """按 val.txt 和 XML 写验证行，并返回跳过的条数。"""
+    rows = []
+    skipped = 0
+    with open(val_txt, "r", encoding="utf-8") as handle:
+        for line in handle:
             line = line.strip()
             if not line:
                 continue
             stem, _ = line.split(None, 1)
             synset = _first_synset_from_val_xml(val_ann_dir / f"{stem}.xml")
             if synset is None or synset not in synset_to_idx:
-                skipped_val += 1
+                skipped += 1
                 continue
-            rel_jpeg = f"{_REL_DATA.as_posix()}/val/{stem}.JPEG"
-            val_rows.append(
+            rows.append(
                 {
-                    "path_img": rel_jpeg,
+                    "path_img": f"{_REL_DATA.as_posix()}/val/{stem}.JPEG",
                     "class_name": synset,
                     "class_id": synset_to_idx[synset],
                 }
             )
+    return rows, skipped
 
-    if skipped_val:
-        print(f"⚠️  Skipped {skipped_val} val rows (missing XML, parse error, or unknown synset).")
 
-    test_rows = []
-    with open(sets_dir / "test.txt", "r", encoding="utf-8") as f:
-        for line in f:
+def _test_rows(test_txt: Path) -> list[dict]:
+    """按 test.txt 写只有 path_img 的行。预测表用同一份。"""
+    rows = []
+    with open(test_txt, "r", encoding="utf-8") as handle:
+        for line in handle:
             line = line.strip()
             if not line:
                 continue
             stem, _ = line.split(None, 1)
-            test_rows.append({"path_img": f"{_REL_DATA.as_posix()}/test/{stem}.JPEG"})
+            rows.append({"path_img": f"{_REL_DATA.as_posix()}/test/{stem}.JPEG"})
+    return rows
 
-    pd.DataFrame(train_rows, columns=["path_img", "class_name", "class_id"]).to_csv(
-        train_csv_path, index=False
-    )
-    pd.DataFrame(val_rows, columns=["path_img", "class_name", "class_id"]).to_csv(
-        val_csv_path, index=False
-    )
-    pd.DataFrame(test_rows, columns=["path_img"]).to_csv(test_csv_path, index=False)
-    pd.DataFrame(test_rows, columns=["path_img"]).to_csv(predict_csv_path, index=False)
 
-    print("============================================================================")
-    print(f"Generated {train_csv_path} with {len(train_rows)} entries")
-    print(f"Generated {val_csv_path} with {len(val_rows)} entries")
-    print(f"Generated {test_csv_path} with {len(test_rows)} entries")
-    print(f"Generated {predict_csv_path} with {len(test_rows)} entries")
-    print("============================================================================")
+def _write_imagenet_tables(
+    csv_paths: tuple[Path, Path, Path, Path],
+    train_rows: list[dict],
+    val_rows: list[dict],
+    test_rows: list[dict],
+) -> None:
+    """把四份表写到磁盘。test 和 predict 都只有 path_img。"""
+    train_csv, val_csv, test_csv, predict_csv = csv_paths
+    labeled = ["path_img", "class_name", "class_id"]
+    pd.DataFrame(train_rows, columns=labeled).to_csv(train_csv, index=False)
+    pd.DataFrame(val_rows, columns=labeled).to_csv(val_csv, index=False)
+    pd.DataFrame(test_rows, columns=["path_img"]).to_csv(test_csv, index=False)
+    pd.DataFrame(test_rows, columns=["path_img"]).to_csv(predict_csv, index=False)
 
 
 def _check_ilsvrc_link(root: Path) -> None:
+    """断掉的 ILSVRC 软链接直接报错，完好时记下指向。"""
     ilsvrc = root / "ILSVRC"
     if not ilsvrc.is_symlink():
         return
     link = os.readlink(ilsvrc)
     if not ilsvrc.exists():
         raise FileNotFoundError(f"ImageNet ILSVRC symlink is broken: {ilsvrc} -> {link}")
-    print(f"ImageNet: ILSVRC -> {ilsvrc.resolve()}")
+    logger.info("ImageNet: ILSVRC -> %s", ilsvrc.resolve())
 
 
 def _require_imagenet_metadata(root: Path) -> None:
+    """检查 val 标注目录和三份 ImageSets，缺一则报错。"""
     ann_dir = root / _REL_ANN / "val"
     if not ann_dir.is_dir():
         raise FileNotFoundError(f"ImageNet val annotation directory not found: {ann_dir}")
@@ -139,7 +179,7 @@ def _require_imagenet_metadata(root: Path) -> None:
 
 
 def _class_synset_to_idx(train_cls_txt: Path) -> dict[str, int]:
-    """``class_id`` 取 ``train_cls.txt`` 中 synset 的字典序，不列出 train 图片目录。"""
+    """class_id 取 train_cls.txt 中 synset 的字典序，不列出图片目录。"""
     synsets: set[str] = set()
     with open(train_cls_txt, encoding="utf-8") as handle:
         for line in handle:
@@ -154,6 +194,7 @@ def _class_synset_to_idx(train_cls_txt: Path) -> dict[str, int]:
 
 
 def _first_synset_from_val_xml(xml_path: Path) -> str | None:
+    """读 XML 里第一个物体名，文件坏了或没有名字时返回 None。"""
     try:
         root = ET.parse(xml_path).getroot()
     except (ET.ParseError, OSError):
@@ -166,29 +207,23 @@ def _first_synset_from_val_xml(xml_path: Path) -> str | None:
 
 
 class ImageNetDataModule(ImageClassifierDataModule):
-    """ImageNet ILSVRC CLS-LOC：不下载数据，在 ``prepare_data`` 中生成 train/val/test/predict 的 CSV，
-    并沿用图像分类 DataModule 的训练 / 验证 / 测试 / 预测流程。
+    """用本地 ILSVRC 生成分类 CSV，再沿用图像分类流程。不下载整库。
 
-    使用顺序
-    --------
-    1. 构造时传入 ``dataset_dir`` 以及各阶段 CSV 路径、``transform_*``、``key_map`` 等（见下方参数）。
-    2. ``trainer.fit`` 之前 Lightning 会调用 ``prepare_data``：在 ``dataset_dir`` 下生成 train/val/test/predict 四个 CSV。
-       synset id 按 ``train_cls.txt`` 中的 synset 字典序分配，不读取 JPEG。主 CSV 已存在则跳过生成。也可先运行
-       ``datasets/IMAGENET/imagenet_to_csv.py``，它调用同一个 ``generate_imagenet_csvs``。
-    3. ``setup`` 由父类完成，按 CSV 构建 ``ImageClassifierDataset``。
+    prepare_data 调用 generate_imagenet_csvs。synset id 按 train_cls.txt 的字典序。
+    类别名在 setup 里从带标签的 CSV 推导。
 
-    路径约定
-    --------
-    - ``dataset_dir`` 默认为 ``datasets/IMAGENET/imagenet``。压缩包、解压结果和 CSV 都在这一层；
-      ``datasets/IMAGENET/`` 本身只放 README 和生成脚本。``imagenet`` 可以是软链接。
-      生成 CSV 需要 ``ILSVRC/Annotations/CLS-LOC/val/*.xml`` 和
-      ``ILSVRC/ImageSets/CLS-LOC/train_cls.txt``、``val.txt``、``test.txt``。
-      图片目录可尚未解压，``path_img`` 仍按 ImageSets 写成 ``ILSVRC/Data/CLS-LOC/...``。
-    - 生成的 CSV 写在 ``dataset_dir`` 下；``path_img`` 为相对 ``dataset_dir`` 的路径，与 ``BaseDataset`` 按 CSV 目录解析一致。
-    - ``train.csv`` / ``val.csv``：来自 ``train_cls`` 与 val XML 标签；``test.csv`` / ``predict.csv``：仅 ``path_img``，来自 ``test.txt`` 列表。
+    Methods:
+        prepare_data: 根据本地标注和 ImageSets 生成 CSV。
 
-    构造参数见 ``__init__``（显式列出 ``BaseDataModule`` / ``ImageClassifierDataModule`` 的全部字段，
-    便于类型检查与 IDE 补全）。synset id 按 ``train_cls.txt`` 中的 synset 字典序分配。
+    Attributes:
+        dataset_dir: 含压缩包、ILSVRC/ 和 CSV 的目录。
+
+    Note:
+        生成 CSV 需要 ILSVRC/Annotations/CLS-LOC/val/*.xml，以及
+        ImageSets/CLS-LOC 下的 train_cls.txt、val.txt、test.txt。
+        图片目录可以还没解压。path_img 仍写成 ILSVRC/Data/CLS-LOC/...。
+        train.csv、val.csv 带类别列。test.csv 和 predict.csv 只有 path_img，来自 test.txt。
+        key_map 必须包含框列。整图默认 min_side_px 为 0、background_ratio 为 0。
     """
 
     _REL_DATA = _REL_DATA
@@ -217,25 +252,30 @@ class ImageNetDataModule(ImageClassifierDataModule):
         background_ratio: float = 0.0,
         background_iou: float = 0.3,
         dataset_dir="datasets/IMAGENET/imagenet",
-    ):
-        """
-        Parameters
-        ----------
-        train_csv_paths, val_csv_paths, test_csv_paths, predict_csv_paths
-            各阶段 CSV 路径列表；须与 ``prepare_data`` 生成文件位置一致。详见 ``BaseDataModule``。
-        transform_train, transform_val
-            训练、验证集变换。详见 ``BaseDataModule``。
-        transform_test, transform_predict
-            测试、预测变换；默认 ``None`` 时父类回退为 ``transform_val``。
-        batch_size, num_workers
-            各 ``DataLoader`` 批量与 worker 数。
-        key_map, predict_key_map, norm_mean, norm_std, class_groups
-            图像分类 DataModule 与 Dataset 共用配置；语义见 ``ImageClassifierDataModule``。
-            ``key_map`` 必须包含框列。整图 CSV 的框是 ``cx=cy=0.5``、``w=h=1``。
-        box_scale, min_side_px, background_ratio, background_iou
-            裁剪和背景参数。整图默认 ``min_side_px=0``、``background_ratio=0``。
-        dataset_dir : str or pathlib.Path
-            含压缩包、``ILSVRC/`` 和 CSV 的目录，默认 ``datasets/IMAGENET/imagenet``。
+    ) -> None:
+        """记下分类配置和 ImageNet 根目录。
+
+        Args:
+            train_csv_paths: 训练集 CSV。须与 prepare_data 写出的位置一致。
+            val_csv_paths: 验证集 CSV。
+            test_csv_paths: 测试集 CSV。
+            predict_csv_paths: 预测集 CSV。
+            transform_train: 训练集变换。
+            transform_val: 验证集变换。
+            transform_test: 测试集变换。None 时沿用 transform_val。
+            transform_predict: 预测集变换。None 时沿用 transform_val。
+            batch_size: 各 DataLoader 的 batch。
+            num_workers: DataLoader 的 worker 数。
+            key_map: 列名映射，必须包含框列。
+            predict_key_map: 预测表列名映射。None 时沿用 key_map。
+            norm_mean: 可视化反归一化的均值。
+            norm_std: 可视化反归一化的方差。
+            class_groups: 训练 id 到原始 class_id。None 表示全部训练。
+            box_scale: 裁剪前按中心外扩的倍数。
+            min_side_px: 短边小于该像素的框丢掉。整图默认 0。
+            background_ratio: 训练集背景块比例。整图默认 0。
+            background_iou: 背景块与禁区的重叠达到该值则重抽。
+            dataset_dir: 含 ILSVRC/ 和 CSV 的目录。
         """
         super().__init__(
             key_map=key_map,
@@ -261,8 +301,10 @@ class ImageNetDataModule(ImageClassifierDataModule):
         self.dataset_dir = Path(dataset_dir)
 
     def prepare_data(self) -> None:
-        """根据本地 ILSVRC 生成 CSV（不下载整库）。Lightning 顺序：``prepare_data`` → ``setup``。
-        类别名在 ``setup`` 里从带标签的 CSV 推导。与 ``datasets/IMAGENET/imagenet_to_csv.py`` 共用
-        ``generate_imagenet_csvs``。
+        """根据本地 ILSVRC 生成 CSV。不下载整库。
+
+        Raises:
+            FileNotFoundError: dataset_dir 不存在，或标注、ImageSets 缺失。
+            FileNotFoundError: ILSVRC 软链接断开。
         """
         generate_imagenet_csvs(self.dataset_dir)

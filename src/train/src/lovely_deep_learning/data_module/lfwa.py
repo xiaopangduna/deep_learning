@@ -1,11 +1,16 @@
-"""LFWA 图像包下载，以及属性 ``.mat`` 转 CSV。
-
-图像只走一条 ``lfw.tgz`` 直链。三个属性 ``.mat`` 在仓库的
-``datasets/LFWA/lfw/``。40 个属性和 73 个属性各写一套 CSV。DataModule 以后再接。
+# -*- coding: utf-8 -*-
+"""
+@File    :   lfwa.py
+@Time    :   2026/12/17
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   LFW 图像包下载，以及属性 mat 转 CSV。
 """
 
 from __future__ import annotations
 
+import logging
 import tarfile
 import urllib.request
 from dataclasses import dataclass
@@ -13,6 +18,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 LFW_GDRIVE_PAGE = (
     "https://drive.google.com/file/d/1JIgAXYqXrH-RbUvcsB3B6LXctLU9ijBA/view?usp=sharing"
@@ -49,7 +56,13 @@ _CHUNK = 1024 * 1024
 
 @dataclass(frozen=True)
 class LfwArchiveInfo:
-    """压缩包里数出来的图像、身份和标注文件。"""
+    """压缩包里数出来的图像、身份和标注文件。
+
+    Attributes:
+        images: JPEG 张数。
+        identities: 身份目录数。
+        label_names: 标注文件在包内的路径。
+    """
 
     images: int
     identities: int
@@ -57,7 +70,17 @@ class LfwArchiveInfo:
 
 
 def inspect_lfw_tgz(archive: Path) -> LfwArchiveInfo:
-    """统计 gzip tar 里的 JPEG、身份目录和标注文件。不把内容解出来。"""
+    """统计 gzip tar 里的 JPEG、身份目录和标注文件，不把内容解出来。
+
+    Args:
+        archive: lfw.tgz。
+
+    Returns:
+        图像张数、身份数和标注文件路径。
+
+    Raises:
+        tarfile.TarError: 压缩包打不开。
+    """
     images = 0
     identities: set[str] = set()
     labels: list[str] = []
@@ -78,23 +101,31 @@ def inspect_lfw_tgz(archive: Path) -> LfwArchiveInfo:
 
 
 def download_lfw_tgz(dest: Path, url: str = LFW_TGZ_URL) -> None:
-    """下载 ``lfw.tgz``。大小已经是官方包时跳过。半截文件按 Range 续传。
+    """下载 lfw.tgz。大小已经是官方包时跳过，半截文件按 Range 续传。
 
-    ``url`` 默认是网盘文件的直链。分享页会返回 HTML 确认页，不能直接当压缩包下。
+    url 默认是网盘文件的直链。分享页会返回 HTML 确认页，不能直接当压缩包下。
+
+    Args:
+        dest: 保存路径。
+        url: 下载地址。
+
+    Raises:
+        RuntimeError: 响应为空、不是 gzip，或大小和官方包不一致。
+        urllib.error.URLError: 下载失败。
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.is_file() and dest.stat().st_size == LFW_ARCHIVE_BYTES:
-        print(f"LFW 图像包已在，跳过下载: {dest}")
+        logger.info("LFW 图像包已在，跳过下载: %s", dest)
         return
 
     existing = dest.stat().st_size if dest.is_file() else 0
     headers = {"User-Agent": "Mozilla/5.0"}
     if 0 < existing < LFW_ARCHIVE_BYTES:
         headers["Range"] = f"bytes={existing}-"
-        print(f"续传 LFW 图像包，已有 {existing} 字节: {dest}")
+        logger.info("续传 LFW 图像包，已有 %d 字节: %s", existing, dest)
     else:
         existing = 0
-        print(f"下载 LFW 图像包到 {dest}")
+        logger.info("下载 LFW 图像包到 %s", dest)
 
     request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request) as response:
@@ -131,7 +162,15 @@ def download_lfw_tgz(dest: Path, url: str = LFW_TGZ_URL) -> None:
 
 
 def extract_lfw_tgz(archive: Path, dataset_dir: Path) -> None:
-    """把 ``lfw/`` 解到 ``dataset_dir``。成员路径不能逃出这个目录。"""
+    """把 lfw/ 解到 dataset_dir。成员路径不能逃出这个目录。
+
+    Args:
+        archive: lfw.tgz。
+        dataset_dir: 解压根目录。
+
+    Raises:
+        RuntimeError: 成员路径非法，或读不出某个文件成员。
+    """
     root = dataset_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "r:gz") as tar:
@@ -158,10 +197,21 @@ def extract_lfw_tgz(archive: Path, dataset_dir: Path) -> None:
 
 
 def prepare_lfw_images(dataset_dir, *, url: str = LFW_TGZ_URL) -> LfwArchiveInfo:
-    """保证 ``dataset_dir/lfw.tgz`` 和 ``dataset_dir/lfw/`` 就位。
+    """保证 dataset_dir/lfw.tgz 和 dataset_dir/lfw/ 就位。
 
-    图像张数或身份数对不上就停下，不把残包解进去。包里没有属性文件时只打印说明，
-    不把它当成失败：这份发布物本身就没有标签。
+    图像张数或身份数对不上就停下，不把残包解进去。包里没有属性文件时只在终端说明，
+    不把它当成失败。
+
+    Args:
+        dataset_dir: LFW 根目录。不存在会创建。
+        url: lfw.tgz 的直链。
+
+    Returns:
+        压缩包里数出来的图像、身份和标注文件。
+
+    Raises:
+        FileNotFoundError: dataset_dir 是断掉的软链接。
+        RuntimeError: 图像张数或身份数和官方发布不一致，或解压后 JPEG 不够。
     """
     root = _dataset_root(dataset_dir)
     archive = root / LFW_ARCHIVE_NAME
@@ -174,9 +224,9 @@ def prepare_lfw_images(dataset_dir, *, url: str = LFW_TGZ_URL) -> LfwArchiveInfo
             f"期望 {LFW_IMAGE_COUNT} 张、{LFW_IDENTITY_COUNT} 个身份"
         )
     if _images_ready(root):
-        print(f"LFW 图像已解压，跳过: {root / LFW_IMAGE_ROOT}")
+        logger.info("LFW 图像已解压，跳过: %s", root / LFW_IMAGE_ROOT)
     else:
-        print(f"解压 {archive}")
+        logger.info("解压 %s", archive)
         extract_lfw_tgz(archive, root)
         if not _images_ready(root):
             raise RuntimeError(f"解压后不足 {LFW_IMAGE_COUNT} 张 JPEG: {root / LFW_IMAGE_ROOT}")
@@ -200,8 +250,18 @@ def generate_lfwa_csvs(
     验证集：身份名字排序后用 ``RandomState(val_seed)`` 打乱，按这个顺序加人，
     加到图像数达到 ``val_image_target`` 为止。同一个人只进入一个文件。
 
-    ``path_img`` 相对 ``dataset_dir``。LFWA 的图已经是脸，框是整张图。
-    六个 CSV 都在且 ``overwrite`` 为 False 时跳过写入，但仍检查三个 ``.mat``。
+    path_img 相对 dataset_dir。LFWA 的图已经是脸，框是整张图。
+    六个 CSV 都在且 overwrite 为 False 时跳过写入，但仍检查三个 mat。
+
+    Args:
+        dataset_dir: 含三个 mat 和 lfw/ 的目录。
+        overwrite: 为 True 时重新生成已存在的 CSV。
+        val_image_target: 从训练集按身份留出的验证图像数。
+        val_seed: 打乱身份顺序的随机种子。
+
+    Raises:
+        FileNotFoundError: dataset_dir 不可用，或三个 mat 缺一。
+        RuntimeError: 两份属性表的图像顺序不一致，属性列名重复，或验证集留空。
     """
     root = _dataset_root(dataset_dir)
     outputs = _csv_paths(root)
@@ -211,9 +271,7 @@ def generate_lfwa_csvs(
         raise RuntimeError("lfw_att_40.mat 与 lfw_att_73.mat 的图像顺序不一致")
     train_index, test_index = load_split_mat(root / LFW_SPLIT_NAME, image_count=len(paths40))
     if not overwrite and all(path.is_file() for path in outputs.values()):
-        print("LFWA CSV 已在，跳过生成:")
-        for path in outputs.values():
-            print(f"  - {path}")
+        logger.info("LFWA CSV 已在，跳过生成: %s", ", ".join(str(path) for path in outputs.values()))
         return
 
     train_kept, val_index = split_train_val(
@@ -231,7 +289,7 @@ def generate_lfwa_csvs(
         for stem, index in splits.items():
             dest = outputs[f"{stem}_{count}"]
             _write_attribute_csv(dest, paths40, sizes, columns, label, index)
-            print(f"写出 {dest}，{len(index)} 行")
+            logger.info("写出 %s，%d 行", dest, len(index))
 
 
 def load_attribute_mat(path: Path, attr_count: int) -> tuple[list[str], list[str], np.ndarray]:
@@ -415,6 +473,7 @@ def image_relpath(filename: str) -> str:
 
 
 def _csv_paths(root: Path) -> dict[str, Path]:
+    """返回 40 属性和 73 属性各三份 CSV 的路径。"""
     paths = {}
     for count in (LFW_ATTR_COUNT, LFW_ATTR73_COUNT):
         for stem in LFW_CSV_SPLITS:
@@ -430,6 +489,7 @@ def _write_attribute_csv(
     label: np.ndarray,
     index: np.ndarray,
 ) -> None:
+    """把一个划分写成整图框的属性 CSV。"""
     chosen = index.tolist()
     frame = pd.DataFrame(
         {
@@ -450,6 +510,7 @@ def _write_attribute_csv(
 
 
 def _matlab_strings(handle, key: str) -> list[str]:
+    """从 MATLAB 7.3 的引用数组里读出字符串。"""
     if key not in handle:
         raise RuntimeError(f"MATLAB 文件缺少 {key}")
     values = []
@@ -460,6 +521,7 @@ def _matlab_strings(handle, key: str) -> list[str]:
 
 
 def _matlab_indices(dataset, image_count: int, key: str) -> np.ndarray:
+    """把 MATLAB 的 1 起始下标收成不重复的 0 起始下标。"""
     raw = np.asarray(dataset).reshape(-1)
     if raw.size == 0 or not np.equal(raw, np.floor(raw)).all():
         raise RuntimeError(f"{key} 应是正整数下标")
@@ -470,6 +532,7 @@ def _matlab_indices(dataset, image_count: int, key: str) -> np.ndarray:
 
 
 def _identity(relative: str) -> str:
+    """从 lfw/<身份>/<文件名> 取出身份。"""
     parts = Path(relative).parts
     if len(parts) != 3 or parts[0] != LFW_IMAGE_ROOT:
         raise RuntimeError(f"图像路径应为 lfw/<身份>/<文件名>: {relative}")
@@ -477,6 +540,7 @@ def _identity(relative: str) -> str:
 
 
 def _import_h5py():
+    """导入 h5py，没安装时说明要在 src/train 下用 uv 装上。"""
     try:
         import h5py
     except ImportError as exc:
@@ -488,6 +552,7 @@ def _import_h5py():
 
 
 def _dataset_root(dataset_dir) -> Path:
+    """解析 LFW 根目录，不存在就创建，断掉的软链接则报错。"""
     path = Path(dataset_dir).expanduser()
     if path.is_symlink() and not path.exists():
         raise FileNotFoundError(f"LFW dataset_dir 不存在: {path}")
@@ -499,6 +564,7 @@ def _dataset_root(dataset_dir) -> Path:
 
 
 def _images_ready(root: Path) -> bool:
+    """lfw/ 下的 JPEG 张数正好是官方发布的张数。"""
     image_root = root / LFW_IMAGE_ROOT
     if not image_root.is_dir():
         return False
@@ -515,6 +581,8 @@ def _images_ready(root: Path) -> bool:
 
 
 def _print_label_status(info: LfwArchiveInfo) -> None:
+    """在终端说明图像包里有没有属性标签。"""
+    # 这段给操作者看，测试也按 stdout 核对「没有属性标签」。
     print("=" * 76)
     if info.label_names:
         print("LFW 图像包里有这些标注文件:")
@@ -527,6 +595,7 @@ def _print_label_status(info: LfwArchiveInfo) -> None:
 
 
 def _print_percent(name: str, done: int, next_percent: int) -> int:
+    """下载每过 10% 在终端打一行，并返回下一次要打的百分比。"""
     percent = done * 100 // LFW_ARCHIVE_BYTES
     while percent >= next_percent and next_percent <= 100:
         print(f"  {name}  {next_percent}%")
@@ -535,6 +604,7 @@ def _print_percent(name: str, done: int, next_percent: int) -> int:
 
 
 def _safe_dest(root: Path, relative: str) -> Path:
+    """把压缩包内相对路径解析到 root 之下，绝对路径或 .. 直接报错。"""
     relative_path = Path(relative)
     if relative_path.is_absolute() or ".." in relative_path.parts:
         raise RuntimeError(f"LFW 图像包路径非法: {relative}")
