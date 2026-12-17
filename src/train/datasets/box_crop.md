@@ -1,10 +1,10 @@
 # 框级分类
 
-布局以 `lovely_deep_learning.data_module.image_classifier.ImageClassifierFromDetectBoxDataModule` 为准。
+布局以 `lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule` 为准。
 
 ## 类与配置
 
-- 类：`lovely_deep_learning.data_module.image_classifier.ImageClassifierFromDetectBoxDataModule`
+- 类：`lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule`
 - 这个类没有 `dataset_dir`，也没有 `prepare_data` 下载或写表。训练前先准备好 CSV。
 
 用到它的实验：
@@ -57,7 +57,7 @@ images/train_v301/0001.jpg,eye_open,0,0.51,0.42,0.08,0.04,1920,1080
 
 ```yaml
 data:
-  class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierFromDetectBoxDataModule
+  class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule
   init_args:
     box_scale: 1.2
     min_side_px: 16

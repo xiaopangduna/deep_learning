@@ -12,7 +12,6 @@ import logging
 import tarfile
 import urllib.request
 from pathlib import Path
-from typing import List
 
 import pandas as pd
 
@@ -135,72 +134,19 @@ class ImageNetteDataModule(ImageClassifierDataModule):
 
     def __init__(
         self,
-        train_csv_paths: List[str],
-        val_csv_paths: List[str],
-        test_csv_paths: List[str],
-        predict_csv_paths: List[str],
-        transform_train,
-        transform_val,
-        transform_test=None,
-        transform_predict=None,
-        batch_size: int = 32,
-        num_workers: int = 4,
-        key_map=None,
-        predict_key_map=None,
-        norm_mean=None,
-        norm_std=None,
-        class_groups=None,
-        box_scale: float = 1.2,
+        dataset_dir: str = "datasets/IMAGENETTE/imagenette2-320",
         min_side_px: float = 0.0,
-        background_ratio: float = 0.0,
-        background_iou: float = 0.3,
-        dataset_dir="datasets/IMAGENETTE/imagenette2-320",
+        **kwargs,
     ) -> None:
-        """记下分类配置和 ImageNette 根目录。
+        """记下 ImageNette 根目录，其余分类参数交给父类。
 
         Args:
-            train_csv_paths: 训练集 CSV。须与 prepare_data 写出的位置一致。
-            val_csv_paths: 验证集 CSV。
-            test_csv_paths: 测试集 CSV。
-            predict_csv_paths: 预测集 CSV。
-            transform_train: 训练集变换。
-            transform_val: 验证集变换。
-            transform_test: 测试集变换。None 时沿用 transform_val。
-            transform_predict: 预测集变换。None 时沿用 transform_val。
-            batch_size: 各 DataLoader 的 batch。
-            num_workers: DataLoader 的 worker 数。
-            key_map: 列名映射，必须包含框列。整图框是 cx=cy=0.5、w=h=1。
-            predict_key_map: 预测表列名映射。None 时沿用 key_map。
-            norm_mean: 可视化反归一化的均值。
-            norm_std: 可视化反归一化的方差。
-            class_groups: 训练 id 到原始 class_id。None 表示全部训练。
-            box_scale: 裁剪前按中心外扩的倍数。
-            min_side_px: 短边小于该像素的框丢掉。整图默认 0。
-            background_ratio: 训练集背景块比例。整图默认 0。
-            background_iou: 背景块与禁区的重叠达到该值则重抽。
             dataset_dir: 含 train/、val/ 的根目录。tar 和 CSV 写在其父目录。
+            min_side_px: 短边小于该像素的框丢掉。整图默认 0，避免父类的 16 丢掉样本。
+            **kwargs: 交给 ImageClassifierDataModule。含四段 CSV、变换、batch、worker、
+                key_map、框缩放和背景比例。
         """
-        super().__init__(
-            key_map=key_map,
-            predict_key_map=predict_key_map,
-            norm_mean=norm_mean,
-            norm_std=norm_std,
-            class_groups=class_groups,
-            box_scale=box_scale,
-            min_side_px=min_side_px,
-            background_ratio=background_ratio,
-            background_iou=background_iou,
-            train_csv_paths=train_csv_paths,
-            val_csv_paths=val_csv_paths,
-            test_csv_paths=test_csv_paths,
-            predict_csv_paths=predict_csv_paths,
-            transform_train=transform_train,
-            transform_val=transform_val,
-            transform_test=transform_test,
-            transform_predict=transform_predict,
-            batch_size=batch_size,
-            num_workers=num_workers,
-        )
+        super().__init__(min_side_px=min_side_px, **kwargs)
         self.dataset_dir = Path(dataset_dir)
 
     def prepare_data(self) -> None:

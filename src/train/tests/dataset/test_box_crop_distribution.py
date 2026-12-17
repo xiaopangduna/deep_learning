@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lovely_deep_learning.data_module.image_classifier import ImageClassifierFromDetectBoxDataModule
+from lovely_deep_learning.data_module.image_classifier import ImageClassifierDataModule
 from lovely_deep_learning.dataset.image_classifier import ImageClassifierDataset
 from lovely_deep_learning.utils.box_crop_distribution import (
     _short_side_bins,
@@ -247,7 +247,7 @@ def test_fit_prints_train_and_val_class_tables(tmp_path, capsys):
         ],
     )
     log_dir = tmp_path / "logs" / "version_0"
-    module = ImageClassifierFromDetectBoxDataModule(
+    module = ImageClassifierDataModule(
         train_csv_paths=[str(train_csv)], key_map=ImageClassifierDataset.DEFAULT_KEY_MAP,
         val_csv_paths=[str(val_csv)],
         test_csv_paths=[str(test_csv)],

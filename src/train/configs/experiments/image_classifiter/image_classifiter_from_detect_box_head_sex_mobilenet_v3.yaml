@@ -57,7 +57,7 @@ trainer:
 
 
 data:
-  class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierFromDetectBoxDataModule
+  class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule
   init_args:
     box_scale: 1.0
     min_side_px: 90

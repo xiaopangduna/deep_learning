@@ -170,11 +170,3 @@ class ImageClassifierDataModule(BaseDataModule):
         if train is not None and train.map_class_id_to_class_name:
             return dict(train.map_class_id_to_class_name)
         return None
-
-
-class ImageClassifierFromDetectBoxDataModule(ImageClassifierDataModule):
-    """按框裁剪的图像分类。已有实验配置用这个类路径。
-
-    Note:
-        行为与 ImageClassifierDataModule 相同。配置里的 class_path 指向本类。
-    """

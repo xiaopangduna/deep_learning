@@ -168,7 +168,7 @@ MNIST 由 torchvision 直接读。其余数据加载走 CSV，路径相对 **CSV
 | ImageNet | `ImageNetDataModule` | [datasets/IMAGENET/README.md](datasets/IMAGENET/README.md) |
 | COCO8 | `COCO8DataModule` | [datasets/COCO8/README.md](datasets/COCO8/README.md) |
 | COCO 2017 | `COCODataModule` | [datasets/COCO/README.md](datasets/COCO/README.md) |
-| 框级分类 | `ImageClassifierFromDetectBoxDataModule` | [datasets/box_crop.md](datasets/box_crop.md) |
+| 框级分类 | `ImageClassifierDataModule` | [datasets/box_crop.md](datasets/box_crop.md) |
 
 ### 图像分类
 
@@ -202,7 +202,7 @@ COCO8 / COCO 2017 的检测 CSV 由对应 DataModule 生成。自有检测数据
 
 ### 框级分类
 
-`ImageClassifierFromDetectBoxDataModule` 不下载、也不生成 CSV。先用 `scripts/yolo_dir_to_box_crop_csv.py` 把 YOLO 目录展开成表，列和实验配置见 [datasets/box_crop.md](datasets/box_crop.md)。
+`ImageClassifierDataModule` 不下载、也不生成 CSV。先用 `scripts/yolo_dir_to_box_crop_csv.py` 把 YOLO 目录展开成表，列和实验配置见 [datasets/box_crop.md](datasets/box_crop.md)。
 
 ## 导出与剪枝
 

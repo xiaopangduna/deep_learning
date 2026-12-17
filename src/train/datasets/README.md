@@ -9,7 +9,7 @@
 | `IMAGENET/` | `ImageNetDataModule` | [README.md](IMAGENET/README.md) |
 | `COCO8/` | `COCO8DataModule` | [README.md](COCO8/README.md) |
 | `COCO/` | `COCODataModule` | [README.md](COCO/README.md) |
-| `head_eye_open/`、`head_age/`、`COCO_class/`，或仓库外的绝对路径 | `ImageClassifierFromDetectBoxDataModule` | [box_crop.md](box_crop.md) |
+| `head_eye_open/`、`head_age/`、`COCO_class/`，或仓库外的绝对路径 | `ImageClassifierDataModule` | [box_crop.md](box_crop.md) |
 | `LFWA/` | 尚未接 DataModule | 先下网盘整包。下不了时只下图像，三个 `.mat` 放到 `lfw/`。见 [README.md](LFWA/README.md) |
 | `CelebA/` | `AttributeFromDetectBoxDataModule` | 40 个属性。`celeba_attr_to_csv.py` 写 CSV，实验见 `configs/experiments/face_attr_CelebA_40_mobilenet_v2.yaml`。[README.md](CelebA/README.md) |
 | `RAPV2/` | `AttributeFromDetectBoxDataModule` | 84928 张行人，98 个属性。`rapv2_attr_to_csv.py` 写 CSV，实验见 `configs/experiments/pedestrian_attr_RAPV2_54_mobilenet_v2.yaml`。[README.md](RAPV2/README.md) |
