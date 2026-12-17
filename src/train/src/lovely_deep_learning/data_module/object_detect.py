@@ -102,14 +102,14 @@ class ObjectDetectDataModule(BaseDataModule):
                 self.val_csv_paths,
                 self.key_map,
                 self.transform_val,
-                batch_size=self.val_batch_size,
+                batch_size=self.batch_size,
             )
         if stage == "test" or stage is None:
             self.test_dataset = self._make_dataset(
                 self.test_csv_paths,
                 self.key_map,
                 self.transform_test,
-                batch_size=self.test_batch_size,
+                batch_size=self.batch_size,
             )
         if stage == "predict" or stage is None:
             self.pred_dataset = self._make_dataset(
@@ -164,7 +164,7 @@ class ObjectDetectDataModule(BaseDataModule):
             self.val_csv_paths,
             self.key_map,
             self.transform_val,
-            batch_size=self.val_batch_size,
+            batch_size=self.batch_size,
         )
 
     def _make_dataset(self, csv_paths, key_map, transform, **kwargs):

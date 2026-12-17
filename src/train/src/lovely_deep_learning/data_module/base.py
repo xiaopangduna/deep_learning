@@ -35,9 +35,7 @@ class BaseDataModule(pl.LightningDataModule):
         transform_val: 验证集变换。
         transform_test: 测试集变换。未传时与 transform_val 相同。
         transform_predict: 预测集变换。未传时与 transform_val 相同。
-        batch_size: 训练和预测的 batch。验证、测试未单独指定时也用它。
-        val_batch_size: 验证 batch。
-        test_batch_size: 测试 batch。未传时与 val_batch_size 相同。
+        batch_size: 训练、验证、测试和预测共用的 batch。
         num_workers: DataLoader 的 worker 数。
         train_dataset: 训练集。setup 之前为 None。
         val_dataset: 验证集。setup 之前为 None。
@@ -62,8 +60,6 @@ class BaseDataModule(pl.LightningDataModule):
         transform_predict=None,
         batch_size=32,
         num_workers=4,
-        val_batch_size=None,
-        test_batch_size=None,
     ) -> None:
         """记下四段 CSV、变换和 DataLoader 参数。
 
@@ -76,10 +72,8 @@ class BaseDataModule(pl.LightningDataModule):
             transform_val: 验证集变换。
             transform_test: 测试集变换。None 时沿用 transform_val。
             transform_predict: 预测集变换。None 时沿用 transform_val。
-            batch_size: 训练和预测的 batch。验证、测试未单独指定时也用它。
+            batch_size: 训练、验证、测试和预测共用的 batch。
             num_workers: DataLoader 的 worker 数。
-            val_batch_size: 验证 batch。None 时等于 batch_size。
-            test_batch_size: 测试 batch。None 时等于验证 batch。
         """
         super().__init__()
         self.train_csv_paths = train_csv_paths
@@ -91,10 +85,6 @@ class BaseDataModule(pl.LightningDataModule):
         self.transform_test = transform_test or transform_val
         self.transform_predict = transform_predict or transform_val
         self.batch_size = batch_size
-        self.val_batch_size = batch_size if val_batch_size is None else val_batch_size
-        self.test_batch_size = (
-            self.val_batch_size if test_batch_size is None else test_batch_size
-        )
         self.num_workers = num_workers
 
         self.train_dataset = None
@@ -123,7 +113,7 @@ class BaseDataModule(pl.LightningDataModule):
         return DataLoader(
             self.val_dataset,
             collate_fn=self.val_dataset.get_collate_fn_for_dataloader(),
-            **self._dataloader_kwargs(shuffle=False, batch_size=self.val_batch_size),
+            **self._dataloader_kwargs(shuffle=False),
         )
 
     def test_dataloader(self):
@@ -135,7 +125,7 @@ class BaseDataModule(pl.LightningDataModule):
         return DataLoader(
             self.test_dataset,
             collate_fn=self.test_dataset.get_collate_fn_for_dataloader(),
-            **self._dataloader_kwargs(shuffle=False, batch_size=self.test_batch_size),
+            **self._dataloader_kwargs(shuffle=False),
         )
 
     def predict_dataloader(self):
@@ -146,10 +136,10 @@ class BaseDataModule(pl.LightningDataModule):
         """
         return DataLoader(self.pred_dataset, **self._dataloader_kwargs(shuffle=False))
 
-    def _dataloader_kwargs(self, *, shuffle: bool, batch_size: int | None = None) -> dict:
+    def _dataloader_kwargs(self, *, shuffle: bool) -> dict:
         """组装 batch、打乱、worker 和 pin_memory。worker 大于 0 时带预取。"""
         kwargs = {
-            "batch_size": self.batch_size if batch_size is None else batch_size,
+            "batch_size": self.batch_size,
             "shuffle": shuffle,
             "num_workers": self.num_workers,
             "pin_memory": torch.cuda.is_available(),

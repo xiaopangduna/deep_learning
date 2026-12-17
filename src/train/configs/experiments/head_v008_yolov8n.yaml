@@ -78,7 +78,6 @@ data:
     norm_mean: null
     norm_std: null
     batch_size: 64
-    val_batch_size: 128
     num_workers: 16
     # mosaic 是拼图概率。拼图在训练集 Dataset 内完成，下面的变换只处理拼完的一张图。
     mosaic: 1.0
