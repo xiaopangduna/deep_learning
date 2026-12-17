@@ -26,6 +26,7 @@ class BaseDataset(Dataset):
 
     Methods:
         __len__: 返回样本表行数。
+        refresh_sample_path_table: 每个训练 epoch 取 batch 前调用。默认不改样本表。
 
     Attributes:
         csv_paths: expanduser().resolve() 之后的绝对路径。
@@ -40,6 +41,7 @@ class BaseDataset(Dataset):
         重命名前，表头以 path 开头（不区分大小写）的列：第一个非空单元格若是相对路径，
         整列按该 CSV 所在目录补成绝对路径；单元格本身已是绝对路径的保持不变。
         拼接按字符串完成，不展开符号链接。
+        训练模块在每个 epoch 取 batch 前调用 refresh_sample_path_table。需要重抽样本的子类覆写它。
     """
 
     def __init__(
@@ -71,6 +73,10 @@ class BaseDataset(Dataset):
     def __len__(self) -> int:
         """返回 sample_path_table 的行数。"""
         return len(self.sample_path_table)
+
+    def refresh_sample_path_table(self) -> None:
+        """每个训练 epoch 取 batch 前调用。默认不改样本表。"""
+        return
 
     def _generate_sample_path_table(self) -> pd.DataFrame:
         """合并 CSV，补全路径列，并按 key_map 重命名。"""
