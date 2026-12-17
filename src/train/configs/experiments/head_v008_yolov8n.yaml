@@ -99,7 +99,6 @@ data:
 model:
   class_path: lovely_deep_learning.module.object_detect.ObjectDetectModule
   init_args:
-    log_train_metrics: false
     channels_last: true
     yolo_param_groups: true
     head_lr_gain: 3.0

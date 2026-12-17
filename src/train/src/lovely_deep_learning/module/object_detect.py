@@ -51,7 +51,7 @@ def standalone_eval_should_fuse(trainer: Any) -> bool:
 class ObjectDetectModule(BaseModule):
     """检测训练模块。
 
-    默认不算训练集 mAP，避免 COCO 全量把内存撑满。
+    训练步只记损失，不解码，也不算 mAP。
     yolo_param_groups 打开时用 YOLO 的参数分组、线性衰减和热身。
     分类头学习率乘 head_lr_gain。
 
@@ -60,7 +60,6 @@ class ObjectDetectModule(BaseModule):
         forward: CUDA 且打开 channels_last 时把输入转成 NHWC。
         on_train_batch_start: 热身阶段插值学习率和动量。
         training_step: 记录未缩放的 train_loss，返回值乘梯度累积步数。
-        on_train_epoch_end: 打开训练指标时记录 mAP 等分数。
         on_validation_start: 独立验证时合并 Conv 与 BN。
         validation_step: 记录 val_loss，并记下 box、cls、dfl。
         on_validation_epoch_end: 记录验证 mAP 等分数。
@@ -78,7 +77,6 @@ class ObjectDetectModule(BaseModule):
         head_lr_gain: 分类头学习率相对基础学习率的倍数。
 
     Note:
-        log_train_metrics 默认 False。YAML 设为 true 才在训练步解码并算 mAP。
         train_loss 记未缩放值。返回给 Lightning 的 loss 乘 accumulate_grad_batches，
         因为自动优化会再把 loss 除以累积步数。
         fit 中的验证不合并 Conv 与 BN。
@@ -86,7 +84,6 @@ class ObjectDetectModule(BaseModule):
 
     def __init__(
         self,
-        log_train_metrics: bool = False,
         yolo_param_groups: bool = False,
         channels_last: bool = False,
         warmup_epochs: float = 3.0,
@@ -99,7 +96,6 @@ class ObjectDetectModule(BaseModule):
         """记下检测侧的通道格式、参数分组和热身参数。
 
         Args:
-            log_train_metrics: 为 True 时训练步也做后处理并更新指标。默认关闭。
             yolo_param_groups: 为 True 时使用 YOLO 参数分组、热身和线性衰减。
             channels_last: 为 True 且在 CUDA 上时，权重和输入使用 NHWC。
             warmup_epochs: 热身轮数。按一整轮的 batch 数换算步数，至少 100 步。
@@ -109,7 +105,7 @@ class ObjectDetectModule(BaseModule):
             head_lr_gain: MuSGD 分类头学习率相对基础学习率的倍数。
             **kwargs: 交给 BaseModule，包括网络、优化器、调度器、损失、后处理和指标。
         """
-        super().__init__(log_train_metrics=log_train_metrics, **kwargs)
+        super().__init__(**kwargs)
         self.channels_last = bool(channels_last)
         self.yolo_param_groups = bool(yolo_param_groups)
         self.warmup_epochs = float(warmup_epochs)
@@ -243,6 +239,7 @@ class ObjectDetectModule(BaseModule):
 
         Returns:
             含 loss、metric_preds、net_out 的字典。loss 已乘 accumulate_grad_batches。
+            metric_preds 恒为 None。
         """
         loss, metric_preds, net_out, batch_size = self._shared_step(batch, "train")
         self.log(
@@ -261,14 +258,6 @@ class ObjectDetectModule(BaseModule):
             "metric_preds": metric_preds,
             "net_out": net_out,
         }
-
-    def on_train_epoch_end(self) -> None:
-        """打开训练指标时记录 mAP 等分数并重置。"""
-        if not self.log_train_metrics:
-            return
-        metrics = self.metrics.compute("train")
-        self._log_detection_scores("train", metrics)
-        self.metrics.reset("train")
 
     def on_validation_start(self) -> None:
         """独立验证时合并 Conv 与 BN。"""
@@ -333,11 +322,23 @@ class ObjectDetectModule(BaseModule):
             )
 
 
+    def _fuse_for_standalone_eval(self) -> None:
+        """独立验证或测试时合并 Conv 与 BN，fit 中的验证不合并。"""
+        if not standalone_eval_should_fuse(self.trainer):
+            return
+        for module in self.model.modules():
+            if module is self.model:
+                continue
+            fuse = getattr(module, "fuse", None)
+            if callable(fuse):
+                fuse()
+
+
     def _log_detection_scores(self, stage: str, metrics: dict[str, torch.Tensor]) -> None:
         """把 mAP、map50、precision、recall 和 fitness 写入该阶段日志。"""
-        prefix = {"train": "train", "val": "val", "test": "test"}[stage]
+        prefix = {"val": "val", "test": "test"}[stage]
         self.log(f"{prefix}_map", metrics["map"], prog_bar=True, on_step=False, on_epoch=True)
-        # 进度条上各阶段都显示 map，只有验证再显示 fitness。
+        # 验证和测试都显示 map，只有验证再显示 fitness。
         for key, name in (
             ("map_50", "map50"),
             ("precision", "precision"),
@@ -353,15 +354,3 @@ class ObjectDetectModule(BaseModule):
                 on_step=False,
                 on_epoch=True,
             )
-
-
-    def _fuse_for_standalone_eval(self) -> None:
-        """独立验证或测试时合并 Conv 与 BN，fit 中的验证不合并。"""
-        if not standalone_eval_should_fuse(self.trainer):
-            return
-        for module in self.model.modules():
-            if module is self.model:
-                continue
-            fuse = getattr(module, "fuse", None)
-            if callable(fuse):
-                fuse()

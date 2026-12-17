@@ -15,12 +15,11 @@ class ImageClassifierModule(BaseModule):
     """图像分类训练模块。
 
     每个训练 epoch 开始前，若训练集提供 refresh_background，则替换表尾的背景行。
-    epoch 结束时把指标记到日志并重置。
+    验证和测试结束时把指标记到日志并重置。训练步不算准确率。
 
     Methods:
         on_fit_start: 进入训练前把网络设为 train。
         on_train_epoch_start: 取 batch 前刷新训练集背景行。
-        on_train_epoch_end: 记录并重置训练指标。
         on_validation_epoch_end: 记录并重置验证指标。
         on_test_epoch_end: 记录并重置测试指标。
 
@@ -41,10 +40,6 @@ class ImageClassifierModule(BaseModule):
         refresh = getattr(dataset, "refresh_background", None)
         if callable(refresh):
             refresh()
-
-    def on_train_epoch_end(self) -> None:
-        """记录并重置训练指标。"""
-        self._log_epoch_metrics("train")
 
     def on_validation_epoch_end(self) -> None:
         """记录并重置验证指标。"""

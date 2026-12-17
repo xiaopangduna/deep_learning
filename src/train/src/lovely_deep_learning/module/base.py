@@ -49,13 +49,12 @@ class BaseModule(pl.LightningModule):
     """分类和检测共用的 Lightning 训练模块。
 
     YAML 经 Lightning CLI 注入网络、优化器、学习率调度、损失、后处理和指标。
-    训练、验证、测试走同一套前向和损失。验证和测试再做后处理并更新指标。
-    训练是否更新指标由 log_train_metrics 决定。
+    训练、验证、测试走同一套前向和损失。只有验证和测试做后处理并更新指标。
 
     Methods:
         configure_optimizers: 实例化优化器，并配上按 epoch 步进的学习率调度。
         forward: 把单张量 batch 交给 StructureNet。
-        training_step: 记录 train_loss，并返回损失与后处理结果。
+        training_step: 记录 train_loss。训练步不做后处理。
         validation_step: 记录 val_loss，返回后处理结果和标注。
         test_step: 记录 test_loss，返回后处理结果和标注。
         predict_step: 只做后处理，返回 metric_preds。
@@ -69,14 +68,13 @@ class BaseModule(pl.LightningModule):
         criterion: 损失模块。
         postprocess: 后处理模块。
         metrics: 指标模块。
-        log_train_metrics: 训练步是否做后处理并更新指标。
 
     Note:
         batch 是 (net_in, net_out)。net_in 是每样本字典的元组。
         分类的 net_out 是拼好的 dict，检测的 net_out 是每图字典的元组。
-        training_step 返回 loss、metric_preds、net_out。验证和测试不返回 loss。
-        predict_step 只返回 metric_preds。训练不算指标时 metric_preds 为 None。
-        子类通常只覆写 epoch 结束钩子来记录任务指标。
+        training_step 返回 loss、metric_preds、net_out，其中 metric_preds 恒为 None。
+        验证和测试不返回 loss。predict_step 只返回 metric_preds。
+        子类通常只覆写验证和测试的 epoch 结束钩子来记录任务指标。
         export 与 prune 要求 model 为 StructureNet。
     """
 
@@ -88,7 +86,6 @@ class BaseModule(pl.LightningModule):
         criterion: Any = None,
         postprocess: Any = None,
         metrics: Any = None,
-        log_train_metrics: bool = True,
     ) -> None:
         """校验并挂上 YAML 注入的网络、优化器和训练组件。
 
@@ -99,7 +96,6 @@ class BaseModule(pl.LightningModule):
             criterion: 损失模块。
             postprocess: 后处理模块。
             metrics: 指标模块。
-            log_train_metrics: 为 True 时，训练步也做后处理并更新指标。
 
         Raises:
             ValueError: model 未配置。
@@ -141,7 +137,6 @@ class BaseModule(pl.LightningModule):
         self.criterion = criterion
         self.postprocess = postprocess
         self.metrics = metrics
-        self.log_train_metrics = bool(log_train_metrics)
 
     def configure_optimizers(self):
         """实例化优化器，并配上按 epoch 步进的学习率调度。
@@ -179,14 +174,14 @@ class BaseModule(pl.LightningModule):
         return self.model([x])
 
     def training_step(self, batch, batch_idx):
-        """记录 train_loss，并返回损失与后处理结果。
+        """记录 train_loss。训练步不做后处理。
 
         Args:
             batch: (net_in, net_out)。
             batch_idx: 当前 epoch 内的 batch 序号。此处未使用。
 
         Returns:
-            含 loss、metric_preds、net_out 的字典。训练不算指标时 metric_preds 为 None。
+            含 loss、metric_preds、net_out 的字典。metric_preds 恒为 None。
         """
         loss, metric_preds, net_out, batch_size = self._shared_step(batch, "train")
         self.log(
@@ -311,7 +306,7 @@ class BaseModule(pl.LightningModule):
         return self.model.pruner.prune(self.model, ckpt_path=ckpt_path)
 
     def _shared_step(self, batch: Any, stage: str) -> tuple[torch.Tensor, Any, Any, int]:
-        """前向并算损失；验证、测试以及打开训练指标时再做后处理，否则 metric_preds 为 None。"""
+        """前向并算损失。验证和测试再做后处理并更新指标，训练步的 metric_preds 为 None。"""
         net_in, net_out = batch
         imgs = model_float_images(stack_batch_images(net_in))
         batch_size = imgs.shape[0]
@@ -319,8 +314,8 @@ class BaseModule(pl.LightningModule):
         loss = self.criterion(preds, net_out=net_out, net_in=net_in)
 
         metric_preds = None
-        # 训练默认不算指标，避免检测侧解码和 NMS。
-        if stage != "train" or self.log_train_metrics:
+        # 训练步只算损失，跳过解码、NMS 和指标累计。
+        if stage != "train":
             with torch.inference_mode():
                 metric_preds = self.postprocess.run(preds)
                 self.metrics.update(stage, metric_preds, net_out)

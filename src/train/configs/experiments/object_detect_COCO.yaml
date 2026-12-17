@@ -99,8 +99,6 @@ data:
 model:
   class_path: lovely_deep_learning.module.object_detect.ObjectDetectModule
   init_args:
-    # 训练集 mAP 默认关；COCO 全量每轮算一次会撑爆 WSL 内存。需要时改为 true
-    log_train_metrics: false
     # 官方三组参数 + bias warmup（0.1→lr0）；线性衰减用模块内 LambdaLR，下面 SequentialLR 仅占位满足基类
     yolo_param_groups: true
     warmup_epochs: 3.0
