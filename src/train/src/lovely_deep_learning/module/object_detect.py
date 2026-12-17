@@ -14,7 +14,9 @@ from typing import Any
 
 import torch
 
-from .base import BaseModule, _class_path_cfg
+from lovely_deep_learning.model.structure_net import _class_path_cfg
+
+from .base import BaseModule
 from .yolo_optim import (
     apply_yolo_warmup,
     build_musgd_param_groups,

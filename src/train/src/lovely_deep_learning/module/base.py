@@ -17,31 +17,8 @@ import lightning.pytorch as pl
 import torch
 from lightning.pytorch.cli import instantiate_class
 
-from lovely_deep_learning.model.structure_net import StructureNet
+from lovely_deep_learning.model.structure_net import StructureNet, instantiate_structure_net
 from lovely_deep_learning.utils.batch import model_float_images, stack_batch_images
-
-
-def instantiate_structure_net(model_cfg: dict[str, Any]) -> StructureNet:
-    """把 YAML 里的 StructureNet 配置实例化。
-
-    exporter、pruner、weight_loader 若是 class_path 配置，先实例化再交给构造函数。
-    已经是对象时原样传入。
-
-    Args:
-        model_cfg: StructureNet 的构造配置。
-
-    Returns:
-        可直接挂到 LightningModule 上的网络。
-
-    Raises:
-        ValueError: structure 缺少必填字段，或要求加载权重但没有 weight_loader。
-    """
-    cfg = dict(model_cfg)
-    for key in ("exporter", "pruner", "weight_loader"):
-        parsed = _class_path_cfg(cfg.get(key))
-        if parsed is not None:
-            cfg[key] = instantiate_class((), parsed)
-    return StructureNet(**cfg)
 
 
 class BaseModule(pl.LightningModule):
@@ -322,22 +299,3 @@ class BaseModule(pl.LightningModule):
                 self.metrics.update(stage, metric_preds, net_out)
 
         return loss, metric_preds, net_out, batch_size
-
-
-def _class_path_cfg(spec: Any) -> dict[str, Any] | None:
-    """把 dict 或 jsonargparse Namespace 收成 class_path 与 init_args，不是这种配置时返回 None。"""
-    # dict 和 Namespace 都要先把 init_args 收成普通 dict。
-    if isinstance(spec, dict) and "class_path" in spec:
-        init_args = spec.get("init_args") or {}
-        if hasattr(init_args, "as_dict"):
-            init_args = init_args.as_dict()
-        return {"class_path": spec["class_path"], "init_args": dict(init_args)}
-    class_path = getattr(spec, "class_path", None)
-    if not class_path:
-        return None
-    init_args = getattr(spec, "init_args", None) or {}
-    if hasattr(init_args, "as_dict"):
-        init_args = init_args.as_dict()
-    elif not isinstance(init_args, dict):
-        init_args = vars(init_args)
-    return {"class_path": str(class_path), "init_args": dict(init_args)}

@@ -14,7 +14,8 @@ import torch
 from lightning.pytorch.cli import instantiate_class
 from torch.optim.lr_scheduler import LRScheduler
 
-from .base import _class_path_cfg
+from lovely_deep_learning.model.structure_net import _class_path_cfg
+
 from .image_classifier import ImageClassifierModule
 
 
