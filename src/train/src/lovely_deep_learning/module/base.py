@@ -22,14 +22,14 @@ from lovely_deep_learning.model.structure_net import StructureNet
 from lovely_deep_learning.utils.batch import model_float_images, stack_batch_images
 
 
-def instantiate_structure_net(model: dict[str, Any]) -> StructureNet:
+def instantiate_structure_net(model_cfg: dict[str, Any]) -> StructureNet:
     """把 YAML 里的 StructureNet 配置实例化。
 
     exporter、pruner、weight_loader 若是 class_path 配置，先实例化再交给构造函数。
     已经是对象时原样传入。
 
     Args:
-        model: StructureNet 的构造参数。
+        model_cfg: StructureNet 的构造配置。
 
     Returns:
         可直接挂到 LightningModule 上的网络。
@@ -37,7 +37,7 @@ def instantiate_structure_net(model: dict[str, Any]) -> StructureNet:
     Raises:
         ValueError: structure 缺少必填字段，或要求加载权重但没有 weight_loader。
     """
-    cfg = dict(model)
+    cfg = dict(model_cfg)
     for key in ("exporter", "pruner", "weight_loader"):
         parsed = _class_path_cfg(cfg.get(key))
         if parsed is not None:
@@ -62,9 +62,10 @@ class BaseModule(pl.LightningModule):
         prune: 按 YAML 中的 pruner 剪枝并返回产物路径。
 
     Attributes:
+        model_cfg: StructureNet 的构造配置。
         optimizer_cfg: 优化器的 class_path 配置。
         lr_scheduler_cfg: 学习率调度的 class_path 配置。
-        model: 实例化后的 StructureNet。
+        model: 由 model_cfg 实例化的 StructureNet。
         criterion: 损失模块。
         postprocess: 后处理模块。
         metrics: 指标模块。
@@ -80,9 +81,9 @@ class BaseModule(pl.LightningModule):
 
     def __init__(
         self,
-        model: Dict[str, Any],
-        optimizer: dict[str, Any] | None = None,
-        lr_scheduler: dict[str, Any] | None = None,
+        model_cfg: Dict[str, Any],
+        optimizer_cfg: dict[str, Any] | None = None,
+        lr_scheduler_cfg: dict[str, Any] | None = None,
         criterion: Any = None,
         postprocess: Any = None,
         metrics: Any = None,
@@ -90,33 +91,33 @@ class BaseModule(pl.LightningModule):
         """校验并挂上 YAML 注入的网络、优化器和训练组件。
 
         Args:
-            model: StructureNet 的构造参数。
-            optimizer: 优化器的 class_path 配置。
-            lr_scheduler: 学习率调度的 class_path 配置。
+            model_cfg: StructureNet 的构造配置。传入后立刻实例化成 self.model。
+            optimizer_cfg: 优化器的 class_path 配置。configure_optimizers 时才实例化。
+            lr_scheduler_cfg: 学习率调度的 class_path 配置。configure_optimizers 时才实例化。
             criterion: 损失模块。
             postprocess: 后处理模块。
             metrics: 指标模块。
 
         Raises:
-            ValueError: model 未配置。
-            ValueError: optimizer 未配置。
-            ValueError: lr_scheduler 未配置。
+            ValueError: model_cfg 未配置。
+            ValueError: optimizer_cfg 未配置。
+            ValueError: lr_scheduler_cfg 未配置。
             ValueError: criterion 未配置。
             ValueError: postprocess 未配置。
             ValueError: metrics 未配置。
         """
         super().__init__()
-        if model is None:
+        if model_cfg is None:
             raise ValueError(
-                "`model` config is required in YAML (model.init_args.model / StructureNet)."
+                "`model_cfg` config is required in YAML (model.init_args.model_cfg / StructureNet)."
             )
-        if optimizer is None:
+        if optimizer_cfg is None:
             raise ValueError(
-                "`optimizer` config is required in YAML (model.init_args.optimizer)."
+                "`optimizer_cfg` config is required in YAML (model.init_args.optimizer_cfg)."
             )
-        if lr_scheduler is None:
+        if lr_scheduler_cfg is None:
             raise ValueError(
-                "`lr_scheduler` config is required in YAML (model.init_args.lr_scheduler)."
+                "`lr_scheduler_cfg` config is required in YAML (model.init_args.lr_scheduler_cfg)."
             )
         if criterion is None:
             raise ValueError(
@@ -131,9 +132,10 @@ class BaseModule(pl.LightningModule):
                 "`metrics` config is required in YAML (model.init_args.metrics)."
             )
 
-        self.optimizer_cfg = optimizer
-        self.lr_scheduler_cfg = lr_scheduler
-        self.model: StructureNet = instantiate_structure_net(model)
+        self.model_cfg = model_cfg
+        self.optimizer_cfg = optimizer_cfg
+        self.lr_scheduler_cfg = lr_scheduler_cfg
+        self.model: StructureNet = instantiate_structure_net(self.model_cfg)
         self.criterion = criterion
         self.postprocess = postprocess
         self.metrics = metrics
@@ -300,7 +302,7 @@ class BaseModule(pl.LightningModule):
                 f"{type(self).__name__}.prune 要求 `self.model` 为 StructureNet，当前为 {type(self.model).__name__!r}。"
             )
         if self.model.pruner is None:
-            raise ValueError("pruner is None，请在 YAML 中配置 model.init_args.model.pruner。")
+            raise ValueError("pruner is None，请在 YAML 中配置 model.init_args.model_cfg.pruner。")
         if ckpt_path is None:
             raise ValueError("prune 需要 --ckpt_path。")
         return self.model.pruner.prune(self.model, ckpt_path=ckpt_path)

@@ -228,7 +228,7 @@ python scripts/train.py prune \
 python scripts/train.py prune \
   --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml \
   --ckpt_path logs/image_classifiter_IMAGE_NETTE/version_0/checkpoints/last.ckpt \
-  --model.init_args.model.pruner.init_args.tp_pruner_cfg.init_args.pruning_ratio 0.5
+  --model.init_args.model_cfg.pruner.init_args.tp_pruner_cfg.init_args.pruning_ratio 0.5
 ```
 
 剪枝后微调：把实验 YAML 里 `weight_loader.init_args.stages` 改成加载该 `.pth`（`format: torch_pruning`），再正常 `fit`。参考配置见 `configs/pruner/torch_pruning.yaml`。

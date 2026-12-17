@@ -1,6 +1,6 @@
 # torch_pruning 剪枝配置参考（torch_pruning==1.6.x）
 #
-# 用法：复制下方块到实验 YAML 的 ``model.init_args.model.pruner.init_args``，
+# 用法：复制下方块到实验 YAML 的 ``model.init_args.model_cfg.pruner.init_args``，
 # 替换 ``importance_cfg`` / ``tp_pruner_cfg``，或整段复制 ``strategies`` 预设。
 #
 # ``ignored_layer_names`` 为 StructureNet.layers 顶层键（如 classifier），在实验 YAML 中单独配置。
@@ -17,7 +17,7 @@
 #   python scripts/train.py prune \
 #     --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml \
 #     --ckpt_path logs/.../last.ckpt \
-#     --model.init_args.model.pruner.init_args.tp_pruner_cfg.init_args.pruning_ratio 0.5
+#     --model.init_args.model_cfg.pruner.init_args.tp_pruner_cfg.init_args.pruning_ratio 0.5
 #
 # 说明：
 # - Taylor / Hessian 类重要性需 forward + backward，较慢。

@@ -116,7 +116,7 @@ data:
 model:
   class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
   init_args:
-    optimizer:
+    optimizer_cfg:
       class_path: torch.optim.RMSprop
       init_args:
         # 0.064×0.9732600​=0.064×0.973300=0.00317
@@ -126,7 +126,7 @@ model:
         weight_decay: 0.00001
         eps: 0.0316
         alpha: 0.9
-    lr_scheduler:
+    lr_scheduler_cfg:
       class_path: torch.optim.lr_scheduler.StepLR
       init_args:
         step_size: 2
@@ -143,7 +143,7 @@ model:
       class_path: lovely_deep_learning.metric.image_classifier.ImageClassifierMetric
       init_args:
         num_classes: 1000
-    model:
+    model_cfg:
       model_name: mobilenet_v3_large
       pretrained: true
       structure:

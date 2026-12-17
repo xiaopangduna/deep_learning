@@ -49,7 +49,7 @@ def ensure_exporter_output_paths(
     export_format: str = "onnx",
 ) -> None:
     if dagnet.exporter is None:
-        raise ValueError("StructureNet.exporter 为 None，请在 YAML 中配置 model.init_args.model.exporter。")
+        raise ValueError("StructureNet.exporter 为 None，请在 YAML 中配置 model.init_args.model_cfg.exporter。")
     fmt = normalize_export_format(export_format)
     default_out = compute_default_output_path(dagnet, ckpt_path=ckpt_path, export_format=fmt)
     s = str(default_out)
@@ -88,5 +88,5 @@ def export_dagnet(
         load_pl_checkpoint_into_dagnet(dagnet, ckpt_path)
     fmt = normalize_export_format(export_format)
     if dagnet.exporter is None:
-        raise ValueError("StructureNet.exporter 为 None，请在 YAML 中配置 model.init_args.model.exporter。")
+        raise ValueError("StructureNet.exporter 为 None，请在 YAML 中配置 model.init_args.model_cfg.exporter。")
     return dagnet.exporter.export(model=dagnet, export_format=fmt)

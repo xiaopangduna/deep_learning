@@ -103,7 +103,7 @@ class ObjectDetectModule(BaseModule):
             warmup_momentum: 热身起始动量。
             lrf: 线性衰减结束时的学习率系数。
             head_lr_gain: MuSGD 分类头学习率相对基础学习率的倍数。
-            **kwargs: 交给 BaseModule，包括网络、优化器、调度器、损失、后处理和指标。
+            **kwargs: 交给 BaseModule，包括 model_cfg、optimizer_cfg、lr_scheduler_cfg、损失、后处理和指标。
         """
         super().__init__(**kwargs)
         self.channels_last = bool(channels_last)
@@ -136,7 +136,7 @@ class ObjectDetectModule(BaseModule):
             return super().configure_optimizers()
         parsed = _class_path_cfg(self.optimizer_cfg)
         if parsed is None:
-            raise TypeError("yolo_param_groups 需要 YAML optimizer 为 class_path 配置")
+            raise TypeError("yolo_param_groups 需要 YAML optimizer_cfg 为 class_path 配置")
         args = dict(parsed.get("init_args") or {})
         lr = float(args.get("lr", 0.01))
         momentum = float(args.get("momentum", 0.937))

@@ -109,11 +109,11 @@ data:
 model:
   class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
   init_args:
-    optimizer:
+    optimizer_cfg:
       class_path: torch.optim.RAdam
       init_args:
         lr: 1.0e-3
-    lr_scheduler:
+    lr_scheduler_cfg:
       class_path: torch.optim.lr_scheduler.CosineAnnealingLR
       init_args:
         T_max: 30
@@ -128,7 +128,7 @@ model:
       class_path: lovely_deep_learning.metric.attribute_classifier.AttributeClassifierMetric
       init_args:
         num_attributes: 40
-    model:
+    model_cfg:
       model_name: mobilenet_v2
       pretrained: true
       weight_loader:

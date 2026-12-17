@@ -118,13 +118,13 @@ data:
 model:
   class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
   init_args:
-    optimizer:
+    optimizer_cfg:
       class_path: torch.optim.SGD
       init_args:
         lr: 0.5
         momentum: 0.9
         weight_decay: 0.00001
-    lr_scheduler:
+    lr_scheduler_cfg:
       class_path: torch.optim.lr_scheduler.SequentialLR
       init_args:
         schedulers:
@@ -150,7 +150,7 @@ model:
       class_path: lovely_deep_learning.metric.image_classifier.ImageClassifierMetric
       init_args:
         num_classes: 1000
-    model:
+    model_cfg:
       model_name: mobilenet_v2
       # 验证官方权重保持 true；从零训练改为 false。其余参数两种用法相同。
       pretrained: true
