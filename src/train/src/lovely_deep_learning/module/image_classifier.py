@@ -18,7 +18,6 @@ class ImageClassifierModule(BaseModule):
     验证和测试结束时把指标记到日志并重置。训练步不算准确率。
 
     Methods:
-        on_fit_start: 进入训练前把网络设为 train。
         on_train_epoch_start: 取 batch 前刷新训练集背景行。
         on_validation_epoch_end: 记录并重置验证指标。
         on_test_epoch_end: 记录并重置测试指标。
@@ -27,10 +26,6 @@ class ImageClassifierModule(BaseModule):
         指标名来自 metrics.compute，日志键为阶段名加下划线再加指标名。
         训练集没有 refresh_background 时，epoch 开始钩子什么也不做。
     """
-
-    def on_fit_start(self) -> None:
-        """进入训练前把网络设为 train。"""
-        self.model.train()
 
     def on_train_epoch_start(self) -> None:
         """每个 epoch 取 batch 前替换训练集表尾的背景行。"""

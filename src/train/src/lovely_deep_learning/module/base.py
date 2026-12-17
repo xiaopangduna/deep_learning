@@ -16,7 +16,6 @@ from typing import Any, Dict, Optional, Union
 import lightning.pytorch as pl
 import torch
 from lightning.pytorch.cli import instantiate_class
-from torch.optim.lr_scheduler import LRScheduler
 
 from lovely_deep_learning.model.structure_net import StructureNet
 from lovely_deep_learning.utils.batch import model_float_images, stack_batch_images
@@ -52,7 +51,7 @@ class BaseModule(pl.LightningModule):
     训练、验证、测试走同一套前向和损失。只有验证和测试做后处理并更新指标。
 
     Methods:
-        configure_optimizers: 实例化优化器，并配上按 epoch 步进的学习率调度。
+        configure_optimizers: 按 class_path 实例化单个优化器和单个学习率调度。
         forward: 把单张量 batch 交给 StructureNet。
         training_step: 记录 train_loss。训练步不做后处理。
         validation_step: 记录 val_loss，返回后处理结果和标注。
@@ -141,10 +140,10 @@ class BaseModule(pl.LightningModule):
         self.metrics = metrics
 
     def configure_optimizers(self):
-        """实例化优化器，并配上按 epoch 步进的学习率调度。
+        """按 class_path 实例化单个优化器和单个学习率调度。
 
         优化范围是本模块全部 requires_grad 参数。
-        SequentialLR 和 LinearLR 按 epoch 调用 step。
+        调度器的第一个构造参数是这个优化器，按 epoch 调用 step。
         只有 ReduceLROnPlateau 才写入 monitor，监控 train_loss。
 
         Returns:
@@ -154,7 +153,7 @@ class BaseModule(pl.LightningModule):
             filter(lambda p: p.requires_grad, self.parameters()),
             self.optimizer_cfg,
         )
-        scheduler = _instantiate_lr_scheduler(optimizer, self.lr_scheduler_cfg)
+        scheduler = instantiate_class(optimizer, self.lr_scheduler_cfg)
         cfg: dict[str, Any] = {
             "optimizer": optimizer,
             "lr_scheduler": {"scheduler": scheduler, "interval": "epoch"},
@@ -342,45 +341,3 @@ def _class_path_cfg(spec: Any) -> dict[str, Any] | None:
     elif not isinstance(init_args, dict):
         init_args = vars(init_args)
     return {"class_path": str(class_path), "init_args": dict(init_args)}
-
-
-def _instantiate_lr_scheduler(optimizer: Any, cfg: Any) -> Any:
-    """按 class_path 实例化调度器，并把 SequentialLR、ChainedScheduler 的子调度器绑到同一优化器。"""
-    parsed = _class_path_cfg(cfg)
-    if parsed is None:
-        return cfg
-    class_path = str(parsed["class_path"])
-    init_args = dict(parsed.get("init_args") or {})
-    init_args.pop("optimizer", None)
-    # 嵌套调度器的每一级都绑同一个优化器。
-    if class_path.rsplit(".", 1)[-1] in {"SequentialLR", "ChainedScheduler"}:
-        init_args["schedulers"] = [
-            _bind_scheduler_to_optimizer(optimizer, sub)
-            for sub in init_args.get("schedulers", [])
-        ]
-    parsed = {"class_path": class_path, "init_args": init_args}
-    return instantiate_class(optimizer, parsed)
-
-
-def _bind_scheduler_to_optimizer(optimizer: Any, spec: Any) -> Any:
-    """把调度器配置或已实例化的子调度器绑到同一个优化器。"""
-    cfg = _class_path_cfg(spec)
-    if cfg is not None:
-        return _instantiate_lr_scheduler(optimizer, cfg)
-    if isinstance(spec, LRScheduler):
-        # 已实例化的子调度器按这些构造参数重新绑到优化器。
-        kwargs: dict[str, Any] = {}
-        for key in (
-            "start_factor",
-            "end_factor",
-            "total_iters",
-            "gamma",
-            "last_epoch",
-            "milestones",
-            "T_max",
-            "eta_min",
-        ):
-            if hasattr(spec, key):
-                kwargs[key] = getattr(spec, key)
-        return type(spec)(optimizer, **kwargs)
-    raise TypeError(f"无法为优化器绑定学习率调度器，收到 {type(spec)!r}")

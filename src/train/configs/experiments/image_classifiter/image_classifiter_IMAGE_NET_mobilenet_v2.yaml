@@ -116,7 +116,7 @@ data:
               std: [0.229, 0.224, 0.225]
         
 model:
-  class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
+  class_path: lovely_deep_learning.module.image_classifier_imagenet_mobilenet_v2.ImageClassifierImageNetMobileNetV2Module
   init_args:
     optimizer_cfg:
       class_path: torch.optim.SGD
