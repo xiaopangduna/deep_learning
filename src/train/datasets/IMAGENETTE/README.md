@@ -34,11 +34,11 @@ datasets/IMAGENETTE/
 
 没有单独的 `test.csv`。实验配置里的 `test_csv_paths` 指向 `val.csv`。`predict.csv` 没有类别列，图像来自验证集。
 
-`add_full_frame_box.py` 与 `ImageNetteDataModule.prepare_data` 共用 `generate_imagenette_csvs`。它扫描 `train/`、`val/` 里的图像，直接写出带框列的 CSV。整张图是 `cx=cy=0.5`、`w=h=1`，`img_w` 和 `img_h` 读图像文件。三个 CSV 都在时跳过，`--overwrite` 重新生成。
+`imagenette_to_csv.py` 不下载、不解压。它与 `ImageNetteDataModule.prepare_data` 共用 `generate_imagenette_csvs`，只扫描已经放好的 `imagenette2-320/train`、`val`，写出带框列的 CSV。整张图是 `cx=cy=0.5`、`w=h=1`，`img_w` 和 `img_h` 读图像文件。三个 CSV 都在时跳过，`--overwrite` 重新生成。
 
 ```bash
-python datasets/IMAGENETTE/add_full_frame_box.py
-python datasets/IMAGENETTE/add_full_frame_box.py --overwrite
+python datasets/IMAGENETTE/imagenette_to_csv.py
+python datasets/IMAGENETTE/imagenette_to_csv.py --overwrite
 ```
 
 ## CSV

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-@File    :   add_full_frame_box.py
+@File    :   imagenette_to_csv.py
 @Time    :   2026/12/15
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   扫描 ImageNette 图像，生成带全图框的训练 CSV。
+@Desc    :   扫描已解压的 imagenette2-320，生成带全图框的 CSV。不下载、不解压。
 """
 
 from __future__ import annotations
@@ -24,12 +24,12 @@ _DATASET_DIR = Path(__file__).resolve().parent / "imagenette2-320"
 
 def parse_args() -> argparse.Namespace:
     """解析命令行。默认扫描脚本旁边的 imagenette2-320。"""
-    parser = argparse.ArgumentParser(description="扫描 ImageNette 图像，生成带 cx、cy 的 CSV")
+    parser = argparse.ArgumentParser(description="扫描 imagenette2-320 的 train/、val/，生成 CSV。不解压")
     parser.add_argument(
         "--dataset-dir",
         type=Path,
         default=_DATASET_DIR,
-        help="含 train/ 与 val/ 的目录。CSV 写到它的父目录",
+        help="已解压的目录，须含 train/ 与 val/。CSV 写到它的父目录",
     )
     parser.add_argument(
         "--overwrite",
@@ -40,7 +40,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    """生成 train.csv、val.csv、predict.csv。三个都在且未指定 --overwrite 时跳过。"""
+    """根据已有图像生成 train.csv、val.csv、predict.csv。不下载、不解压。"""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = parse_args()
     generate_imagenette_csvs(args.dataset_dir, overwrite=args.overwrite)

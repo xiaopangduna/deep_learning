@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import List
 
 import pandas as pd
-from PIL import Image
 
+from ..utils.image import image_file_wh
 from .image_classifier import ImageClassifierDataModule
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ def generate_imagenette_csvs(dataset_dir, *, overwrite: bool = False) -> None:
 
     Raises:
         FileNotFoundError: dataset_dir、train 或 val 目录不存在。
-        ValueError: 某张图像的宽或高不是正数。
+        ValueError: 某张图像打不开，或宽、高不是正数。
     """
     dataset_dir = Path(dataset_dir).expanduser()
     if not dataset_dir.is_dir():
@@ -62,10 +62,13 @@ def generate_imagenette_csvs(dataset_dir, *, overwrite: bool = False) -> None:
     class_to_idx = _class_name_to_idx(dataset_dir)
     if not (dataset_dir / "val").is_dir():
         raise FileNotFoundError(f"ImageNette val 目录不存在：{dataset_dir / 'val'}")
+    train_rows = _split_rows(dataset_dir, "train", class_to_idx)
+    val_rows = _split_rows(dataset_dir, "val", class_to_idx)
+    predict_rows = [{column: row[column] for column in _PREDICT_COLUMNS} for row in val_rows]
     tables = (
-        (_LABELED_COLUMNS, _split_rows(dataset_dir, "train", class_to_idx, with_label=True)),
-        (_LABELED_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=True)),
-        (_PREDICT_COLUMNS, _split_rows(dataset_dir, "val", class_to_idx, with_label=False)),
+        (_LABELED_COLUMNS, train_rows),
+        (_LABELED_COLUMNS, val_rows),
+        (_PREDICT_COLUMNS, predict_rows),
     )
     for csv_path, (columns, rows) in zip(csv_paths, tables):
         pd.DataFrame(rows, columns=list(columns)).to_csv(csv_path, index=False)
@@ -81,8 +84,8 @@ def _class_name_to_idx(dataset_dir: Path) -> dict[str, int]:
     return {name: index for index, name in enumerate(classes)}
 
 
-def _split_rows(dataset_dir: Path, split: str, class_to_idx: dict[str, int], *, with_label: bool) -> list[dict]:
-    """扫描一个划分。整张图写成 cx=cy=0.5、w=h=1。"""
+def _split_rows(dataset_dir: Path, split: str, class_to_idx: dict[str, int]) -> list[dict]:
+    """扫描一个划分。整张图写成 cx=cy=0.5、w=h=1，并带上类别列。"""
     prefix = dataset_dir.name
     rows: list[dict] = []
     for class_name, class_id in class_to_idx.items():
@@ -92,30 +95,24 @@ def _split_rows(dataset_dir: Path, split: str, class_to_idx: dict[str, int], *, 
         for image_path in folder.iterdir():
             if not image_path.is_file() or image_path.suffix.lower() not in _IMAGE_SUFFIXES:
                 continue
-            width, height = _image_wh(image_path)
-            row = {
-                "path_img": f"{prefix}/{split}/{class_name}/{image_path.name}",
-                "cx": 0.5,
-                "cy": 0.5,
-                "w": 1,
-                "h": 1,
-                "img_w": width,
-                "img_h": height,
-            }
-            if with_label:
-                row["class_name"] = class_name
-                row["class_id"] = class_id
-            rows.append(row)
+            size = image_file_wh(str(image_path))
+            if size is None:
+                raise ValueError(f"图像尺寸无效：{image_path}")
+            width, height = size
+            rows.append(
+                {
+                    "path_img": f"{prefix}/{split}/{class_name}/{image_path.name}",
+                    "class_name": class_name,
+                    "class_id": class_id,
+                    "cx": 0.5,
+                    "cy": 0.5,
+                    "w": 1,
+                    "h": 1,
+                    "img_w": width,
+                    "img_h": height,
+                }
+            )
     return rows
-
-
-def _image_wh(path: Path) -> tuple[int, int]:
-    """只读文件头，返回图像的像素宽高。"""
-    with Image.open(path) as image:
-        width, height = image.size
-    if width <= 0 or height <= 0:
-        raise ValueError(f"图像尺寸无效：{path}")
-    return int(width), int(height)
 
 
 class ImageNetteDataModule(ImageClassifierDataModule):
@@ -211,7 +208,7 @@ class ImageNetteDataModule(ImageClassifierDataModule):
 
         Raises:
             FileNotFoundError: 解压后的 train 或 val 目录不存在。
-            ValueError: 某张图像的宽或高不是正数。
+            ValueError: 某张图像打不开，或宽、高不是正数。
         """
         parent_dir = self.dataset_dir.parent
         parent_dir.mkdir(parents=True, exist_ok=True)
