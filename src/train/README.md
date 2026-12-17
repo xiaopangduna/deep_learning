@@ -25,7 +25,7 @@ Python `>=3.10,<3.14`，依赖由 uv 管理。
 ```bash
 cd src/train
 uv sync
-uv run python scripts/train.py fit --config configs/experiments/image_classifiter_MNIST.yaml
+uv run python scripts/train.py fit --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml
 ```
 
 `uv sync` 创建 `.venv` 并以可编辑方式安装本包。日常命令用 `uv run`，不必再进 shell。
@@ -63,9 +63,6 @@ src/train/
 首次 `fit` 时，对应 DataModule 会按需下载数据并生成 CSV。
 
 ```bash
-# MNIST（最小通路）
-python scripts/train.py fit --config configs/experiments/image_classifiter_MNIST.yaml
-
 # ImageNette 分类（约 99% acc）
 python scripts/train.py fit --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml
 
@@ -148,7 +145,6 @@ Lightning CLI 参数可覆盖 YAML，例如 `--trainer.max_epochs 5`、`--traine
 
 | 配置 | 任务 | 数据 |
 |------|------|------|
-| `image_classifiter_MNIST.yaml` | 分类 | MNIST |
 | `image_classifiter_IMAGE_NETTE.yaml` | 分类 | ImageNette（MobileNetV3） |
 | `image_classifiter_IMAGE_NETTE_mobilenet_v2.yaml` | 分类 | ImageNette（MobileNetV2） |
 | `image_classifiter_IMAGE_NET.yaml` | 分类 | ImageNet |
@@ -159,11 +155,10 @@ Lightning CLI 参数可覆盖 YAML，例如 `--trainer.max_epochs 5`、`--traine
 
 ## 数据集
 
-MNIST 由 torchvision 直接读。其余数据加载走 CSV，路径相对 **CSV 所在目录** 解析，并与 YAML 里的 `key_map` 对齐。下载、解压布局和 `prepare_data` 写表的位置写在 `datasets/` 各目录的 `README.md`，总索引是 [datasets/README.md](datasets/README.md)。布局以对应类的 docstring 为准。
+数据加载走 CSV，路径相对 **CSV 所在目录** 解析，并与 YAML 里的 `key_map` 对齐。下载、解压布局和 `prepare_data` 写表的位置写在 `datasets/` 各目录的 `README.md`，总索引是 [datasets/README.md](datasets/README.md)。布局以对应类的 docstring 为准。
 
 | 数据 | 类 | 说明 |
 |------|----|------|
-| MNIST | `MNISTDataModule` | [datasets/MNIST/README.md](datasets/MNIST/README.md) |
 | ImageNette | `ImageNetteDataModule` | [datasets/IMAGENETTE/README.md](datasets/IMAGENETTE/README.md) |
 | ImageNet | `ImageNetDataModule` | [datasets/IMAGENET/README.md](datasets/IMAGENET/README.md) |
 | COCO8 | `COCO8DataModule` | [datasets/COCO8/README.md](datasets/COCO8/README.md) |
