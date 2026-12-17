@@ -46,7 +46,7 @@ class ImageClassifierDataset(ImageDataset):
 
     Methods:
         __getitem__: 按该行的框裁图，返回 (net_in, net_out)。
-        refresh_background: 替换表尾的背景行，正样本行保持不变。
+        refresh_sample_path_table: 重抽表尾背景行。正样本行和表长度不变。
         get_collate_fn_for_dataloader: 把一批样本收成张量。有标签时 class_id 为 long。
         class_name_for_id: 返回绘图用的类别名称。
         draw_target_and_predict_label_on_numpy: 在图像顶部写下真值和预测。
@@ -218,12 +218,20 @@ class ImageClassifierDataset(ImageDataset):
         class_id = int(row["class_id"]) if self._has_label else None
         return self._pack_crop(img_path, img_np.shape, crop, class_name, class_id)
 
-    def refresh_background(self) -> None:
-        """替换表尾的背景行。正样本行和表长度不变。"""
-        count = self._background_count()
+
+    def refresh_sample_path_table(self) -> None:
+        """重抽表尾背景行。正样本行和表长度不变。
+
+        行数是正样本数乘 background_ratio 后四舍五入。不足 0.5 时不追加。
+        """
+        if self._n_positive <= 0 or self.background_ratio <= 0:
+            return
+        count = int(self._n_positive * self.background_ratio + 0.5)
         if count <= 0:
             return
-        self._replace_background_rows(count)
+        positives = self.sample_path_table.iloc[: self._n_positive].copy()
+        extra = pd.DataFrame(self._background_records(count), columns=positives.columns)
+        self.sample_path_table = pd.concat([positives, extra], ignore_index=True)
 
     @staticmethod
     def get_collate_fn_for_dataloader():
@@ -476,17 +484,8 @@ class ImageClassifierDataset(ImageDataset):
             raise ValueError(
                 f"background_ratio 为 {self.background_ratio}，但 class_groups 里没有 {self.BACKGROUND_NAME}"
             )
-        count = self._background_count()
-        if count <= 0:
-            return
         self._build_background_index(raw)
-        self._replace_background_rows(count)
-
-    def _background_count(self) -> int:
-        """按正样本数乘比例四舍五入得到背景行数。不足 0.5 时为 0。"""
-        if self._n_positive <= 0 or self.background_ratio <= 0:
-            return 0
-        return int(self._n_positive * self.background_ratio + 0.5)
+        self.refresh_sample_path_table()
 
     def _build_background_index(self, raw) -> None:
         """用过滤前的有效框作禁区，并用留下的正样本记录背景尺寸和行模板。"""
@@ -511,12 +510,6 @@ class ImageClassifierDataset(ImageDataset):
         self._positive_image_paths = paths
         self._positive_wh = sizes
         self._row_template = templates
-
-    def _replace_background_rows(self, count: int) -> None:
-        """用新抽的背景行替换表尾。正样本行保持不变。"""
-        positives = self.sample_path_table.iloc[: self._n_positive].copy()
-        extra = pd.DataFrame(self._background_records(count), columns=positives.columns)
-        self.sample_path_table = pd.concat([positives, extra], ignore_index=True)
 
     def _background_records(self, count: int) -> list[dict]:
         """抽 count 条背景行，类别写成 background。"""

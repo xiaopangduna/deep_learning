@@ -29,6 +29,7 @@ class BaseModule(pl.LightningModule):
 
     Methods:
         configure_optimizers: 按 class_path 实例化单个优化器和单个学习率调度。
+        on_train_epoch_start: 取 batch 前，若训练集有 refresh_sample_path_table 则调用。
         forward: 把单张量 batch 交给 StructureNet。
         training_step: 记录 train_loss。训练步不做后处理。
         validation_step: 记录 val_loss，返回后处理结果和标注。
@@ -51,6 +52,7 @@ class BaseModule(pl.LightningModule):
         分类的 net_out 是拼好的 dict，检测的 net_out 是每图字典的元组。
         training_step 返回 loss、metric_preds、net_out，其中 metric_preds 恒为 None。
         验证和测试不返回 loss。predict_step 只返回 metric_preds。
+        训练集没有 refresh_sample_path_table 时，epoch 开始钩子什么也不做。
         子类通常只覆写验证和测试的 epoch 结束钩子来记录任务指标。
         export 与 prune 要求 model 为 StructureNet。
     """
@@ -139,6 +141,15 @@ class BaseModule(pl.LightningModule):
         if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
             cfg["lr_scheduler"]["monitor"] = "train_loss"
         return cfg
+
+    def on_train_epoch_start(self) -> None:
+        """取 batch 前刷新训练集样本表。数据集没有该方法时跳过。"""
+        # 只有训练集实现了 refresh_sample_path_table 才替换，其它任务不受影响。
+        datamodule = getattr(self.trainer, "datamodule", None)
+        dataset = None if datamodule is None else getattr(datamodule, "train_dataset", None)
+        refresh = getattr(dataset, "refresh_sample_path_table", None)
+        if callable(refresh):
+            refresh()
 
     def forward(self, x: torch.Tensor) -> Any:
         """把单张量 batch 包成列表后交给 StructureNet。

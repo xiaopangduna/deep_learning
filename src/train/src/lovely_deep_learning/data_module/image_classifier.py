@@ -41,7 +41,7 @@ class ImageClassifierDataModule(BaseDataModule):
     Note:
         stage 为 None 时，fit 和 validate 都会建验证集，后一次覆盖前一次。
         单独 predict、训练集尚未建立时，预测图上的名字是数字 id。
-        训练模块在每个 epoch 开始取 batch 之前调用训练集的 refresh_background。
+        训练模块在每个 epoch 开始取 batch 之前调用训练集的 refresh_sample_path_table。
         整图框外扩后会被图像边界裁回整张图。
     """
 
