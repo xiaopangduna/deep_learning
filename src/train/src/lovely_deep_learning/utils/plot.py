@@ -5,15 +5,19 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   BGR 图的拼接、检测框绘制，以及 matplotlib 图转 RGB。
+@Desc    :   BGR 图的拼接、检测框绘制、分类错分边框、混淆矩阵图，以及 matplotlib 图转 RGB。
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from .box import greedy_match_pred_gt_iou
+from .classification import confusion_counts
+from .io import path_component
 
 
 def ensure_agg_backend() -> None:
@@ -302,3 +306,117 @@ def _draw_one_xyxy(
     luminance = 0.114 * float(color[0]) + 0.587 * float(color[1]) + 0.299 * float(color[2])
     text_color = (20, 20, 20) if luminance >= 150 else (245, 245, 245)
     cv2.putText(image, label, (x1, y1 - 5), font, font_scale, text_color, 1, cv2.LINE_AA)
+
+
+def error_pair_dirname(class_name: str, class_name_pred: str) -> str:
+    """返回错分目录名 ``{真值类名}__{预测类名}``。
+
+    Args:
+        class_name: 真值类名。
+        class_name_pred: 预测类名。
+
+    Returns:
+        去掉路径分隔符后的目录名。
+    """
+    return f"{path_component(class_name)}__{path_component(class_name_pred)}"
+
+
+def error_pair_bgr(class_id: int, class_id_pred: int) -> tuple[int, int, int]:
+    """同一 ``(真值 id, 预测 id)`` 始终得到同一 BGR 边框色。
+
+    Args:
+        class_id: 真值类别编号。
+        class_id_pred: 预测类别编号。
+
+    Returns:
+        三个 0 到 255 的 BGR 分量。
+    """
+    hue = int((int(class_id) * 47 + int(class_id_pred) * 97) * 17) % 180
+    hsv = np.uint8([[[hue, 220, 255]]])
+    bgr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0]
+    return int(bgr[0]), int(bgr[1]), int(bgr[2])
+
+
+def draw_error_pair_border(
+    img: np.ndarray,
+    color: tuple[int, int, int],
+    thickness: int = 4,
+) -> np.ndarray:
+    """在图的四周画错分边框。
+
+    Args:
+        img: 要画边框的 BGR 图。会原地修改。
+        color: 边框的 BGR 颜色。
+        thickness: 边框宽度。过宽时收到图的一半以内。
+
+    Returns:
+        画好边框的同一张图。
+    """
+    height, width = img.shape[:2]
+    thickness = max(1, min(int(thickness), max(1, height // 2), max(1, width // 2)))
+    cv2.rectangle(img, (0, 0), (width - 1, height - 1), color, thickness)
+    return img
+
+
+def render_confusion_matrix_rgb(
+    counts: np.ndarray,
+    class_names: list[str],
+) -> np.ndarray:
+    """把混淆矩阵画成 RGB 图。行是真值，列是预测。
+
+    Args:
+        counts: 行是真值、列是预测的样本数矩阵。
+        class_names: 坐标轴上的类名。
+
+    Returns:
+        HWC 排列的 RGB uint8 图。
+    """
+    ensure_agg_backend()
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+
+    num_classes = len(class_names)
+    fig, ax = plt.subplots(
+        figsize=(max(6.0, 0.9 * num_classes + 2), max(5.0, 0.9 * num_classes + 2))
+    )
+    sns.heatmap(
+        counts,
+        annot=True,
+        fmt="d",
+        cmap="Blues",
+        xticklabels=class_names,
+        yticklabels=class_names,
+        ax=ax,
+    )
+    ax.set_xlabel("Predicted")
+    ax.set_ylabel("True")
+    ax.set_title("Confusion matrix")
+    fig.tight_layout()
+    return rgb_from_matplotlib_figure(fig)
+
+
+def write_confusion_matrix_png(
+    target_ids: list[int],
+    pred_ids: list[int],
+    class_names: list[str],
+    path: Path,
+    counts: np.ndarray | None = None,
+) -> np.ndarray:
+    """把混淆矩阵写成 PNG。行是真值，列是预测。
+
+    Args:
+        target_ids: 真值类别编号。
+        pred_ids: 预测类别编号。
+        class_names: 坐标轴上的类名。
+        path: 输出文件路径。
+        counts: 已经算好的混淆矩阵。为空时现算。
+
+    Returns:
+        写入文件的 RGB 图。
+    """
+    if counts is None:
+        counts = confusion_counts(target_ids, pred_ids, len(class_names))
+    image_rgb = render_confusion_matrix_rgb(counts, class_names)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR))
+    return image_rgb

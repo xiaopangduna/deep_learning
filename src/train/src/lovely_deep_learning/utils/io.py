@@ -11,11 +11,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
+
+
+logger = logging.getLogger(__name__)
 
 
 def _class_display_name_or_id(
@@ -65,6 +69,18 @@ def write_row_dicts_to_csv_path_skip_if_empty(
     df = pd.DataFrame(rows)
     df.to_csv(csv_path, index=False)
     print(f"CSV 已保存: {csv_path}")
+
+
+def write_rows_csv(path: Path, rows: list[dict[str, Any]], message: str) -> None:
+    """把结果行写成 CSV，并记下保存路径。
+
+    Args:
+        path: 输出 CSV 路径。
+        rows: 逐行字典。
+        message: 日志格式，里面用 ``%s`` 接收保存路径。
+    """
+    pd.DataFrame(rows).to_csv(path, index=False)
+    logger.info(message, path)
 
 
 def path_component(name: str, *, replace_space: bool = False) -> str:

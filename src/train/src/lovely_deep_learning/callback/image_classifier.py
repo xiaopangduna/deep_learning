@@ -12,14 +12,12 @@ from __future__ import annotations
 
 import logging
 import random
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import cv2
 import lightning.pytorch as pl
 import numpy as np
-import pandas as pd
 import torch
 from torchvision.utils import make_grid
 
@@ -31,13 +29,24 @@ from .common import (
     skip_rank_or_sanity,
 )
 from ..dataset.image_classifier import ImageClassifierDataset
+from ..utils.classification import (
+    class_names_for_ids,
+    classification_tables,
+    confusion_counts,
+)
 from ..utils.detection_csv import (
     score_map_by_detection_id,
     write_expanded_csvs_by_detection_id,
 )
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8
-from ..utils.io import format_optional_float, path_component, unique_jpg_path
-from ..utils.plot import ensure_agg_backend, rgb_from_matplotlib_figure
+from ..utils.io import format_optional_float, unique_jpg_path, write_rows_csv
+from ..utils.plot import (
+    draw_error_pair_border,
+    error_pair_bgr,
+    error_pair_dirname,
+    write_confusion_matrix_png,
+)
+from ..utils.rng import preserve_rng, sample_indices, seed_rng
 
 
 logger = logging.getLogger(__name__)
@@ -268,14 +277,14 @@ class SaveImageClassifierAugmentDumpCallback(SaveDirCallback):
         except Exception as exc:
             logger.warning("增强落盘失败，%s", exc)
             return
-        _write_rows_csv(directory / "augment_labels.csv", rows, "增强样本已保存到: %s")
+        write_rows_csv(directory / "augment_labels.csv", rows, "增强样本已保存到: %s")
 
     def _dump_dataset(self, dataset, directory: Path) -> list[dict[str, Any]]:
         """抽出训练样本并重复增强，返回标签行。"""
-        indices = _sample_indices(len(dataset), self.max_samples, self._seed)
+        indices = sample_indices(len(dataset), self.max_samples, self._seed)
         rows: list[dict[str, Any]] = []
-        with _preserve_rng():
-            _seed_rng(self._seed)
+        with preserve_rng():
+            seed_rng(self._seed)
             for sample_index in indices:
                 rows.extend(self._dump_sample(dataset, directory, sample_index))
         return rows
@@ -309,266 +318,6 @@ class SaveImageClassifierAugmentDumpCallback(SaveDirCallback):
         return rows
 
 
-def error_pair_dirname(class_name: str, class_name_pred: str) -> str:
-    """返回错分目录名 ``{真值类名}__{预测类名}``。
-
-    Args:
-        class_name: 真值类名。
-        class_name_pred: 预测类名。
-
-    Returns:
-        去掉路径分隔符后的目录名。
-    """
-    return f"{path_component(class_name)}__{path_component(class_name_pred)}"
-
-
-def error_pair_bgr(class_id: int, class_id_pred: int) -> tuple[int, int, int]:
-    """同一 ``(真值 id, 预测 id)`` 始终得到同一 BGR 边框色。
-
-    Args:
-        class_id: 真值类别编号。
-        class_id_pred: 预测类别编号。
-
-    Returns:
-        三个 0 到 255 的 BGR 分量。
-    """
-    hue = int((int(class_id) * 47 + int(class_id_pred) * 97) * 17) % 180
-    hsv = np.uint8([[[hue, 220, 255]]])
-    bgr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0]
-    return int(bgr[0]), int(bgr[1]), int(bgr[2])
-
-
-def draw_error_pair_border(
-    img: np.ndarray,
-    color: tuple[int, int, int],
-    thickness: int = 4,
-) -> np.ndarray:
-    """在图的四周画错分边框。
-
-    Args:
-        img: 要画边框的 BGR 图。会原地修改。
-        color: 边框的 BGR 颜色。
-        thickness: 边框宽度。过宽时收到图的一半以内。
-
-    Returns:
-        画好边框的同一张图。
-    """
-    height, width = img.shape[:2]
-    thickness = max(1, min(int(thickness), max(1, height // 2), max(1, width // 2)))
-    cv2.rectangle(img, (0, 0), (width - 1, height - 1), color, thickness)
-    return img
-
-
-def class_names_for_ids(
-    mapping: dict[int, str],
-    target_ids: list[int],
-    pred_ids: list[int],
-) -> list[str]:
-    """按最大类别编号补齐类名表。
-
-    Args:
-        mapping: 类别编号到类名。
-        target_ids: 真值类别编号。
-        pred_ids: 预测类别编号。
-
-    Returns:
-        从 0 到最大编号的类名。映射里没有的编号用编号本身。
-    """
-    ids = [int(item) for item in [*target_ids, *pred_ids, *mapping.keys()]]
-    if not ids:
-        return []
-    count = max(ids) + 1
-    return [str(mapping.get(index, index)) for index in range(count)]
-
-
-def confusion_counts(
-    target_ids: list[int],
-    pred_ids: list[int],
-    num_classes: int,
-) -> np.ndarray:
-    """返回行是真值、列是预测的样本数矩阵。
-
-    Args:
-        target_ids: 真值类别编号。
-        pred_ids: 预测类别编号。
-        num_classes: 类别数。
-
-    Returns:
-        形状为 ``(num_classes, num_classes)`` 的整数矩阵。
-    """
-    from torchmetrics.classification import MulticlassConfusionMatrix
-
-    return (
-        MulticlassConfusionMatrix(num_classes=num_classes)(
-            torch.tensor(pred_ids, dtype=torch.long),
-            torch.tensor(target_ids, dtype=torch.long),
-        )
-        .detach()
-        .cpu()
-        .to(torch.int64)
-        .numpy()
-    )
-
-
-def _rate(numerator: int, denominator: int) -> float | None:
-    """分母为正时返回比率，否则返回空。"""
-    if denominator <= 0:
-        return None
-    return float(numerator) / float(denominator)
-
-
-def _f1(precision: float | None, recall: float | None) -> float | None:
-    """由精确率和召回率计算 F1，任一项为空时返回空。"""
-    if precision is None or recall is None:
-        return None
-    total = precision + recall
-    if total <= 0:
-        return 0.0
-    return 2.0 * precision * recall / total
-
-
-def _round_rate(value: float | None) -> float | None:
-    """把有限比率留到小数点后四位，空值和非有限值返回空。"""
-    if value is None or not np.isfinite(value):
-        return None
-    return round(float(value), 4)
-
-
-def _macro_mean(values: list[float | None]) -> float | None:
-    """对有限比率做宏平均，没有有限值时返回空。"""
-    finite = [float(value) for value in values if value is not None and np.isfinite(value)]
-    if not finite:
-        return None
-    return round(float(np.mean(finite)), 4)
-
-
-def classification_tables(
-    target_ids: list[int],
-    pred_ids: list[int],
-    class_names: list[str],
-    counts: np.ndarray | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """计算逐类精确率、召回率、F1，以及全体准确率和宏平均。
-
-    某类分母为 0 时该项留空，并且不进入宏平均。``support`` 是该类真值数，
-    ``predicted`` 是预测成该类的样本数。
-
-    Args:
-        target_ids: 真值类别编号。
-        pred_ids: 预测类别编号。
-        class_names: 与类别编号对齐的类名。
-        counts: 已经算好的混淆矩阵。为空时现算。
-
-    Returns:
-        逐类表和一行汇总表。
-    """
-    if counts is None:
-        counts = confusion_counts(target_ids, pred_ids, len(class_names))
-    rows: list[dict[str, Any]] = []
-    precisions: list[float | None] = []
-    recalls: list[float | None] = []
-    f1_scores: list[float | None] = []
-    for index, name in enumerate(class_names):
-        support = int(counts[index].sum())
-        predicted = int(counts[:, index].sum())
-        true_positive = int(counts[index, index])
-        precision = _rate(true_positive, predicted)
-        recall = _rate(true_positive, support)
-        f1 = _f1(precision, recall)
-        precisions.append(precision)
-        recalls.append(recall)
-        f1_scores.append(f1)
-        rows.append(
-            {
-                "class_id": index,
-                "class_name": name,
-                "precision": _round_rate(precision),
-                "recall": _round_rate(recall),
-                "f1": _round_rate(f1),
-                "support": support,
-                "predicted": predicted,
-            }
-        )
-    total = len(target_ids)
-    correct = int(np.trace(counts))
-    summary = pd.DataFrame(
-        [
-            {
-                "accuracy": None if total <= 0 else round(correct / total, 4),
-                "macro_precision": _macro_mean(precisions),
-                "macro_recall": _macro_mean(recalls),
-                "macro_f1": _macro_mean(f1_scores),
-                "count": total,
-            }
-        ]
-    )
-    return pd.DataFrame(rows), summary
-
-
-def render_confusion_matrix_rgb(
-    counts: np.ndarray,
-    class_names: list[str],
-) -> np.ndarray:
-    """把混淆矩阵画成 RGB 图。行是真值，列是预测。
-
-    Args:
-        counts: 行是真值、列是预测的样本数矩阵。
-        class_names: 坐标轴上的类名。
-
-    Returns:
-        HWC 排列的 RGB uint8 图。
-    """
-    ensure_agg_backend()
-    import matplotlib.pyplot as plt
-    import seaborn as sns
-
-    num_classes = len(class_names)
-    fig, ax = plt.subplots(
-        figsize=(max(6.0, 0.9 * num_classes + 2), max(5.0, 0.9 * num_classes + 2))
-    )
-    sns.heatmap(
-        counts,
-        annot=True,
-        fmt="d",
-        cmap="Blues",
-        xticklabels=class_names,
-        yticklabels=class_names,
-        ax=ax,
-    )
-    ax.set_xlabel("Predicted")
-    ax.set_ylabel("True")
-    ax.set_title("Confusion matrix")
-    fig.tight_layout()
-    return rgb_from_matplotlib_figure(fig)
-
-
-def write_confusion_matrix_png(
-    target_ids: list[int],
-    pred_ids: list[int],
-    class_names: list[str],
-    path: Path,
-    counts: np.ndarray | None = None,
-) -> np.ndarray:
-    """把混淆矩阵写成 PNG。行是真值，列是预测。
-
-    Args:
-        target_ids: 真值类别编号。
-        pred_ids: 预测类别编号。
-        class_names: 坐标轴上的类名。
-        path: 输出文件路径。
-        counts: 已经算好的混淆矩阵。为空时现算。
-
-    Returns:
-        写入文件的 RGB 图。
-    """
-    if counts is None:
-        counts = confusion_counts(target_ids, pred_ids, len(class_names))
-    image_rgb = render_confusion_matrix_rgb(counts, class_names)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(path), cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR))
-    return image_rgb
-
-
 def _draw_classification_sample(
     dataset: ImageClassifierDataset,
     sample: dict[str, Any],
@@ -589,46 +338,6 @@ def _draw_classification_sample(
         class_id_pred=class_id_pred,
         class_id_conf=class_id_conf,
     )
-
-
-def _write_rows_csv(path: Path, rows: list[dict[str, Any]], message: str) -> None:
-    """把结果行写成 CSV，并记下保存路径。"""
-    pd.DataFrame(rows).to_csv(path, index=False)
-    logger.info(message, path)
-
-
-def _sample_indices(count: int, max_samples: int, seed: int) -> list[int]:
-    """用独立随机源从训练集里无放回抽取样本下标。"""
-    take = min(int(max_samples), int(count))
-    if take <= 0:
-        return []
-    return random.Random(int(seed)).sample(range(int(count)), take)
-
-
-def _seed_rng(seed: int) -> None:
-    """把增强落盘用到的随机源设成同一个种子。"""
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-
-
-@contextmanager
-def _preserve_rng():
-    """保存并在结束后恢复 Python、NumPy 和 Torch 的随机状态。"""
-    py_state = random.getstate()
-    np_state = np.random.get_state()
-    torch_state = torch.get_rng_state()
-    cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
-    try:
-        yield
-    finally:
-        random.setstate(py_state)
-        np.random.set_state(np_state)
-        torch.set_rng_state(torch_state)
-        if cuda_states is not None:
-            torch.cuda.set_rng_state_all(cuda_states)
 
 
 class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
@@ -741,7 +450,7 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         if self._test_target_ids and self._prepare_output_dirs(trainer):
             self._write_test_metrics(trainer, pl_module)
         if self.csv_table_test and self.save_dir is not None:
-            _write_rows_csv(
+            write_rows_csv(
                 self.save_dir / "test_results.csv",
                 self.csv_table_test,
                 "预测结果已保存到: %s",
@@ -976,7 +685,7 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
             return
         if not self.csv_table_pred or not self._prepare_output_dirs(trainer):
             return
-        _write_rows_csv(
+        write_rows_csv(
             self.save_dir / "prediction_results.csv",
             self.csv_table_pred,
             "预测结果已保存到: %s",
