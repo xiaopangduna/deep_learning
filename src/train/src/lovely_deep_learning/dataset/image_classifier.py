@@ -19,7 +19,7 @@ import torch
 from torchvision import tv_tensors
 
 from ..utils import image as image_ops
-from ..utils.batch import collate_net_in_tuple
+from ..utils.batch import collate_stacked_net_in
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8, image_file_wh, read_bgr
 from ..utils.sample_filter import (
     filter_box_geometry,
@@ -55,7 +55,7 @@ class ImageClassifierDataset(ImageDataset):
     Methods:
         __getitem__: 按该行的框裁图，返回 (net_in, net_out)。
         refresh_sample_path_table: 重抽表尾背景行。正样本行和表长度不变。
-        get_collate_fn_for_dataloader: 把一批样本收成张量。有标签时 class_id 为 long。
+        get_collate_fn_for_dataloader: 把一批图像堆成 ``[B, C, H, W]``。有标签时 class_id 为 long。
         class_name_for_id: 返回绘图用的类别名称。
         draw_target_and_predict_label_on_numpy: 在图像顶部写下真值和预测。
         draw_label_on_numpy: 在指定位置写一行类别文字。
@@ -118,7 +118,7 @@ class ImageClassifierDataset(ImageDataset):
         transform: Optional[Callable] = None,
         norm_mean: Optional[Sequence[float]] = _IMAGENET_MEAN,
         norm_std: Optional[Sequence[float]] = _IMAGENET_STD,
-        box_scale: float = 1.2,
+        box_scale: float = 1.0,
         min_side_px: float = 16.0,
         class_groups: Optional[Dict[Any, Any]] = None,
         background_ratio: float = 0.0,
@@ -247,12 +247,13 @@ class ImageClassifierDataset(ImageDataset):
         """返回 DataLoader 的 collate_fn。
 
         Returns:
-            把一批 (net_in, net_out) 收成批次的函数。有 class_id 时它是 long 张量。
+            把一批 (net_in, net_out) 收成批次的函数。``net_in["img"]`` 是
+            ``[B, C, H, W]``，路径和原图尺寸是列表。有 class_id 时它是 long 张量。
             没有标签时第二项为空字典。
         """
 
         def collate_fn(samples):
-            net_in = collate_net_in_tuple(samples)
+            net_in = collate_stacked_net_in(samples)
             net_out_tuple = tuple(no for _, no in samples)
             if not net_out_tuple or all(not no for no in net_out_tuple):
                 return net_in, {}

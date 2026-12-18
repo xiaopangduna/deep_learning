@@ -294,7 +294,7 @@ class ImageNetDataModule(ImageClassifierDataModule):
         norm_mean=None,
         norm_std=None,
         class_groups=None,
-        box_scale: float = 1.2,
+        box_scale: float = 1.0,
         min_side_px: float = 0.0,
         background_ratio: float = 0.0,
         background_iou: float = 0.3,

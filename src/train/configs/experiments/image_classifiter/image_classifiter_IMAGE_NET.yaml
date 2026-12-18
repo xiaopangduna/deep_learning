@@ -67,12 +67,13 @@ data:
     predict_csv_paths: [datasets/IMAGENET/imagenet/val.csv]
     key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     min_side_px: 0
+    box_scale: 1.0  # 整图框，不外扩
 
     norm_mean : [0.485, 0.456, 0.406]
     norm_std : [0.229, 0.224, 0.225]  
     batch_size: 128
-    # ImageNet train.csv 极大，每个 worker 会继承/映射父进程内存；num_workers 过高易 OOM（见 logs/.../memory_usage.csv）
-    num_workers: 4
+    # 实测 4 worker 约 9.8 it/s，8 worker 约 12.2 it/s。再高内存紧张，swap 已满。
+    num_workers: 8
     transform_train:
       class_path: torchvision.transforms.v2.Compose
       init_args:

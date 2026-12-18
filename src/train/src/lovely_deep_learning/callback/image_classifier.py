@@ -29,6 +29,7 @@ from .common import (
     skip_rank_or_sanity,
 )
 from ..dataset.image_classifier import ImageClassifierDataset
+from ..utils.batch import batch_image_count, net_in_sample
 from ..utils.box_crop_distribution import (
     MAX_CHART_CLASSES,
     class_distribution_frame,
@@ -267,8 +268,8 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
 
     Note:
         依赖 validation step 返回的 ``metric_preds`` 和 ``net_out``，以及
-        collate 后的 ``net_in: tuple[dict]``。TensorBoard tag 是
-        ``val/sample_classifications``。
+        collate 后的分类 ``net_in``：堆叠图像字典，或旧的逐样本序列。
+        TensorBoard tag 是 ``val/sample_classifications``。
     """
 
     def __init__(
@@ -378,7 +379,7 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
         net_in, _ = batch
         pred_ids = metric_preds["pred_ids"]
         pred_conf = metric_preds["pred_conf"]
-        count = min(len(net_in), len(pred_ids), len(net_out["class_id"]))
+        count = min(batch_image_count(net_in), len(pred_ids), len(net_out["class_id"]))
         take = min(self.max_images, count)
         indices = self._rng.sample(range(count), take) if take > 0 else []
         if not indices:
@@ -389,7 +390,7 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
             class_id_pred = int(pred_ids[index].item())
             img_np = _draw_classification_sample(
                 dataset,
-                net_in[index],
+                net_in_sample(net_in, index),
                 class_name=net_out["class_name"][index],
                 class_id=net_out["class_id"][index],
                 class_name_pred=dataset.class_name_for_id(class_id_pred),
@@ -636,7 +637,9 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
             logger.warning("测试 batch 长度无法对齐，%s", exc)
             return
         for index in range(count):
-            self._record_test_sample(dataset, net_in[index], net_out, pred_ids, pred_conf, index)
+            self._record_test_sample(
+                dataset, net_in_sample(net_in, index), net_out, pred_ids, pred_conf, index
+            )
 
     def on_test_end(self, trainer, pl_module):
         """写混淆矩阵、逐类指标、逐图 CSV 和框级预测表。
@@ -674,18 +677,19 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
 
     def _test_batch_count(self, net_in, net_out, pred_ids, pred_conf) -> int:
         """按输入、标注和预测的最短长度截齐本 batch。"""
+        input_count = batch_image_count(net_in)
         count = min(
-            len(net_in),
+            input_count,
             len(pred_ids),
             len(pred_conf),
             len(net_out.get("class_id", [])),
             len(net_out.get("class_name", [])),
         )
-        if count < len(net_in):
+        if count < input_count:
             logger.warning(
                 "测试 batch 长度不一致，按 %s 条记录，输入 %s 条",
                 count,
-                len(net_in),
+                input_count,
             )
         return count
 
@@ -972,7 +976,7 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
             return
         for index in range(count):
             self._record_predict_sample(
-                dataset, net_in[index], pred_ids, pred_conf, index
+                dataset, net_in_sample(net_in, index), pred_ids, pred_conf, index
             )
 
     def on_predict_end(self, trainer, pl_module):
@@ -1011,12 +1015,13 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
 
     def _predict_batch_count(self, net_in, pred_ids, pred_conf) -> int:
         """按输入和预测的最短长度截齐本 batch。"""
-        count = min(len(net_in), len(pred_ids), len(pred_conf))
-        if count < len(net_in):
+        input_count = batch_image_count(net_in)
+        count = min(input_count, len(pred_ids), len(pred_conf))
+        if count < input_count:
             logger.warning(
                 "预测 batch 长度不一致，按 %s 条记录，输入 %s 条",
                 count,
-                len(net_in),
+                input_count,
             )
         return count
 

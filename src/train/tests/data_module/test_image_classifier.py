@@ -143,12 +143,13 @@ def test_ImageClassifierDataModule_train_dataloader():
     train_dataloader = data_module.train_dataloader()
     net_in, net_out = next(iter(train_dataloader))
 
-    assert isinstance(net_in, tuple)
-    assert "img_tv_transformed" in net_in[0]
-    assert "img" in net_in[0]
+    assert isinstance(net_in, dict)
+    assert "img" in net_in
+    assert "img_path" in net_in
     assert ("class_id" in net_out.keys()) == True
 
-    assert net_in[0]["img_tv_transformed"].shape == (3, 224, 224)
+    assert net_in["img"].shape == (BATCH_SIZE, 3, 224, 224)
+    assert len(net_in["img_path"]) == BATCH_SIZE
     assert net_out["class_id"].shape == (BATCH_SIZE,)
 
 
@@ -171,7 +172,7 @@ def test_ImageClassifierDataModule_predict_dataloader():
     pred_dataloader = data_module.predict_dataloader()
     net_in, net_out = next(iter(pred_dataloader))
 
-    assert isinstance(net_in, tuple)
-    assert "img_tv_transformed" in net_in[0]
-    assert net_in[0]["img_tv_transformed"].shape == (3, 224, 224)
+    assert isinstance(net_in, dict)
+    assert "img" in net_in
+    assert net_in["img"].shape == (BATCH_SIZE, 3, 224, 224)
     assert net_out == {}

@@ -44,6 +44,22 @@ def _sample(path: str, class_id: int, class_name: str, pred_id: int, conf: float
     return outputs, (net_in, net_out)
 
 
+def _stacked_sample(path: str, class_id: int, class_name: str, pred_id: int, conf: float = 0.8):
+    net_in = {
+        "img": torch.zeros(1, 3, 8, 8),
+        "img_path": [path],
+        "img_shape": [(8, 8, 3)],
+    }
+    net_out = {"class_id": torch.tensor([class_id]), "class_name": [class_name]}
+    outputs = {
+        "metric_preds": {
+            "pred_ids": torch.tensor([pred_id]),
+            "pred_conf": torch.tensor([conf]),
+        }
+    }
+    return outputs, (net_in, net_out)
+
+
 def test_test_end_writes_expanded_class_csv_without_touching_the_source(tmp_path):
     source = tmp_path / "data" / "test_celeb_a.csv"
     source.parent.mkdir()
@@ -104,3 +120,22 @@ def test_test_end_writes_expanded_class_csv_without_touching_the_source(tmp_path
     assert by_id.loc["d3", "pred_class_id"] == ""
     assert by_id.loc["d3", "pred_class_name"] == ""
     assert by_id.loc["d3", "pred_confidence"] == ""
+
+
+def test_stacked_collate_batch_records_prediction(tmp_path):
+    dataset = _Dataset()
+    trainer = SimpleNamespace(
+        log_dir=str(tmp_path / "run"),
+        logger=SimpleNamespace(experiment=_Experiment(), log_dir=str(tmp_path / "run")),
+        loggers=[],
+        test_dataloaders=SimpleNamespace(dataset=dataset),
+    )
+    module = SimpleNamespace(global_step=1)
+    callback = SaveImageClassifierTestEvaluationCallback(save_dir=str(tmp_path / "run"))
+    callback.on_test_batch_end(
+        trainer, module, *_stacked_sample("/data/a.jpg", 0, "head-age_0", 1, 0.4), 0
+    )
+    callback.on_test_end(trainer, module)
+
+    assert callback._test_target_ids == [0]
+    assert callback._test_pred_ids == [1]
