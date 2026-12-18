@@ -36,10 +36,17 @@ from ..utils.classification import (
 )
 from ..utils.detection_csv import (
     score_map_by_detection_id,
+    score_map_for_sample_table,
     write_expanded_csvs_by_detection_id,
+    write_expanded_csvs_for_sample_table,
 )
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8
-from ..utils.io import format_optional_float, unique_jpg_path, write_rows_csv
+from ..utils.io import (
+    format_optional_float,
+    path_component,
+    unique_jpg_path,
+    write_rows_csv,
+)
 from ..utils.plot import (
     draw_error_pair_border,
     error_pair_bgr,
@@ -52,6 +59,7 @@ from ..utils.rng import preserve_rng, sample_indices, seed_rng
 logger = logging.getLogger(__name__)
 
 _CLASS_PRED_COLUMNS = ("pred_class_id", "pred_class_name", "pred_confidence")
+_CLASS_PRED_SAVE_COLUMNS = (*_CLASS_PRED_COLUMNS, "save_path")
 
 
 def _loader_dataset(loader):
@@ -703,19 +711,25 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
 
 
 class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
-    """预测时写图片和 ``prediction_results.csv``。
+    """预测时写图片，并按原表复制一份后追加预测列。
 
-    预测没有真值，只画预测标签。``save_dir`` 为 ``None`` 时使用
-    ``trainer.log_dir``。不进 TensorBoard。
+    预测没有真值，只画预测标签。图片按预测类分目录，全部保存。
+    ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``。不进 TensorBoard。
 
     Methods:
-        on_predict_epoch_start: 清空本轮预测表。
+        on_predict_epoch_start: 清空本轮预测累计和落盘状态。
         on_predict_batch_end: 保存本 batch 的预测图并记下结果。
-        on_predict_end: 写出 ``prediction_results.csv``。
+        on_predict_end: 按原预测表复制一份并追加预测列。
 
     Attributes:
         save_dir_pred: 预测图片目录。尚未准备时为 ``None``。
-        csv_table_pred: 逐图预测结果。
+
+    Note:
+        全部产物只写本地。只处理 0 号预测 dataloader。
+        画图或写盘失败时记下日志，继续处理后续样本和表格。
+        结果表按原 CSV 复制，追加 ``pred_class_id``、``pred_class_name``、
+        ``pred_confidence``、``save_path``。没跑到的行这四列留空。原表不改。
+        有 ``detection_id`` 时按框对齐，否则按图像路径和框对齐。
     """
 
     def __init__(self, save_dir: str | None = None) -> None:
@@ -726,16 +740,18 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
         """
         super().__init__(save_dir)
         self.save_dir_pred: Path | None = None
-        self.csv_table_pred: list[dict[str, Any]] = []
+        self._class_score_rows: list[tuple[str, str, str, str]] = []
 
     def on_predict_epoch_start(self, trainer, pl_module):
-        """清空本轮预测表。
+        """清空本轮预测累计和落盘状态。
 
         Args:
             trainer: 当前训练器。
-            pl_module: 当前模块。
+            pl_module: 当前模块。本回调不读取它。
         """
-        self.csv_table_pred = []
+        self._class_score_rows = []
+        self.save_dir_pred = None
+        self._reset_root()
         return super().on_predict_epoch_start(trainer, pl_module)
 
     def on_predict_batch_end(
@@ -757,39 +773,38 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
             batch_idx: 本 batch 在 epoch 里的下标。本回调不读取它。
             dataloader_idx: 当前 dataloader 的下标。只处理 0 号。
         """
-        if (
-            dataloader_idx != 0
-            or not is_rank_zero(trainer)
-            or outputs is None
-            or not self._prepare_output_dirs(trainer)
-        ):
+        if dataloader_idx != 0 or not is_rank_zero(trainer) or not isinstance(outputs, dict):
             return
-        metric_preds = outputs.get("metric_preds")
-        if metric_preds is None:
+        if not self._prepare_output_dirs(trainer):
             return
-        dataset: ImageClassifierDataset = trainer.predict_dataloaders.dataset
-        net_in, _net_out = batch
-        pred_ids = metric_preds["pred_ids"]
-        pred_conf = metric_preds["pred_conf"]
-        for index in range(len(net_in)):
-            self._save_predict_sample(dataset, net_in[index], pred_ids, pred_conf, index)
+        try:
+            parsed = self._parse_predict_batch(trainer, outputs, batch)
+        except Exception as exc:
+            logger.warning("预测 batch 解析失败，%s", exc)
+            return
+        if parsed is None:
+            return
+        dataset, net_in, pred_ids, pred_conf = parsed
+        try:
+            count = self._predict_batch_count(net_in, pred_ids, pred_conf)
+        except Exception as exc:
+            logger.warning("预测 batch 长度无法对齐，%s", exc)
+            return
+        for index in range(count):
+            self._record_predict_sample(
+                dataset, net_in[index], pred_ids, pred_conf, index
+            )
 
     def on_predict_end(self, trainer, pl_module):
-        """写出 ``prediction_results.csv``。
+        """按原预测表复制一份并追加预测列。
 
         Args:
             trainer: 当前训练器。
             pl_module: 当前模块。本回调不读取它。
         """
-        if not is_rank_zero(trainer):
+        if not is_rank_zero(trainer) or not self._prepare_output_dirs(trainer):
             return
-        if not self.csv_table_pred or not self._prepare_output_dirs(trainer):
-            return
-        write_rows_csv(
-            self.save_dir / "prediction_results.csv",
-            self.csv_table_pred,
-            "预测结果已保存到: %s",
-        )
+        self._write_predict_outputs(trainer)
 
     def _prepare_output_dirs(self, trainer) -> bool:
         """准备预测图片目录，没有输出根目录时返回假。"""
@@ -799,7 +814,33 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
         self.save_dir_pred = path
         return True
 
-    def _save_predict_sample(
+    def _parse_predict_batch(self, trainer, outputs: dict[str, Any], batch: Any):
+        """取出本 batch 的数据集、输入和预测。缺字段时返回空。"""
+        metric_preds = outputs.get("metric_preds")
+        if not isinstance(metric_preds, dict):
+            return None
+        if "pred_ids" not in metric_preds or "pred_conf" not in metric_preds:
+            logger.warning("预测输出缺少 pred_ids 或 pred_conf，跳过本 batch")
+            return None
+        dataset = _loader_dataset(getattr(trainer, "predict_dataloaders", None))
+        if dataset is None:
+            logger.warning("预测集不可用，跳过本 batch")
+            return None
+        net_in, _net_out = batch
+        return dataset, net_in, metric_preds["pred_ids"], metric_preds["pred_conf"]
+
+    def _predict_batch_count(self, net_in, pred_ids, pred_conf) -> int:
+        """按输入和预测的最短长度截齐本 batch。"""
+        count = min(len(net_in), len(pred_ids), len(pred_conf))
+        if count < len(net_in):
+            logger.warning(
+                "预测 batch 长度不一致，按 %s 条记录，输入 %s 条",
+                count,
+                len(net_in),
+            )
+        return count
+
+    def _record_predict_sample(
         self,
         dataset: ImageClassifierDataset,
         sample: dict[str, Any],
@@ -807,29 +848,106 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
         pred_conf: torch.Tensor,
         index: int,
     ) -> None:
-        """画一张预测图并追加一行预测结果。"""
-        img_path = Path(sample["img_path"])
-        class_id_pred = pred_ids[index].item()
-        class_name_pred = dataset.class_name_for_id(class_id_pred)
-        confidence_pred = pred_conf[index].item()
-        img_np = _draw_classification_sample(
+        """记录一个预测样本。画图失败时仍记下预测列。"""
+        try:
+            img_path = Path(sample["img_path"])
+            class_id_pred = int(pred_ids[index].item())
+            class_name_pred = dataset.class_name_for_id(class_id_pred)
+            confidence_pred = pred_conf[index].item()
+        except Exception as exc:
+            logger.warning("预测样本记录失败，%s", exc)
+            self._class_score_rows.append(("", "", "", ""))
+            return
+        save_path = self._save_predict_image(
             dataset,
             sample,
-            class_name_pred=class_name_pred,
-            class_id_pred=class_id_pred,
-            class_id_conf=confidence_pred,
+            img_path,
+            class_id_pred,
+            class_name_pred,
+            confidence_pred,
         )
-        save_path = unique_jpg_path(self.save_dir_pred, img_path.stem)
-        cv2.imwrite(str(save_path), img_np)
-        self.csv_table_pred.append(
-            {
-                "img_path": str(img_path),
-                "class_id_pred": class_id_pred,
-                "class_name_pred": class_name_pred,
-                "confidence_pred": confidence_pred,
-                "save_path": str(save_path),
-            }
+        self._class_score_rows.append(
+            (
+                str(class_id_pred),
+                str(class_name_pred),
+                format_optional_float(confidence_pred),
+                save_path,
+            )
         )
+
+    def _save_predict_image(
+        self,
+        dataset: ImageClassifierDataset,
+        sample: dict[str, Any],
+        img_path: Path,
+        class_id_pred: int,
+        class_name_pred: str,
+        confidence_pred: float,
+    ) -> str:
+        """画一张预测图并写入预测类目录。失败时返回空字符串。"""
+        try:
+            img_np = _draw_classification_sample(
+                dataset,
+                sample,
+                class_name_pred=class_name_pred,
+                class_id_pred=class_id_pred,
+                class_id_conf=confidence_pred,
+            )
+            directory = self.save_dir_pred / path_component(class_name_pred)
+            save_path = str(unique_jpg_path(directory, img_path.stem))
+            if not cv2.imwrite(save_path, img_np):
+                logger.warning("预测图写入失败: %s", save_path)
+                return ""
+            return save_path
+        except Exception as exc:
+            logger.warning("预测图保存失败，%s", exc)
+            return ""
+
+    def _write_predict_outputs(self, trainer) -> None:
+        """按原预测表复制一份并追加预测列。"""
+        if self._class_score_rows:
+            try:
+                dataset = _loader_dataset(getattr(trainer, "predict_dataloaders", None))
+                _write_expanded_predict_csvs(
+                    self.save_dir, dataset, self._class_score_rows
+                )
+            except Exception as exc:
+                logger.warning("预测结果表落盘失败，%s", exc)
+        if self.save_dir_pred is not None:
+            logger.info("预测图片已保存到: %s", self.save_dir_pred)
+
+
+def _write_expanded_predict_csvs(
+    root: Path,
+    dataset,
+    score_rows: list[tuple[str, str, str, str]],
+) -> None:
+    """按原预测表复制一份并追加预测列和保存路径，原表不改。"""
+    table = getattr(dataset, "sample_path_table", None)
+    csv_paths = [Path(path) for path in (getattr(dataset, "csv_paths", []) or [])]
+    if table is None or not csv_paths:
+        logger.warning("预测集没有原表，跳过预测结果表")
+        return
+    aligned = score_map_for_sample_table(table, score_rows, log_label="预测结果表")
+    if aligned is None:
+        return
+    match_by, scored = aligned
+
+    def fill_row(row: dict[str, str], scores: tuple[str, str, str, str] | None) -> None:
+        """把一类预测和保存路径写进扩表行，没有预测时留空。"""
+        for index, column in enumerate(_CLASS_PRED_SAVE_COLUMNS):
+            row[column] = "" if scores is None else scores[index]
+
+    write_expanded_csvs_for_sample_table(
+        root,
+        csv_paths,
+        scored,
+        _CLASS_PRED_SAVE_COLUMNS,
+        fill_row,
+        match_by=match_by,
+        key_map=getattr(dataset, "key_map", None),
+        log_label="预测结果表",
+    )
 
 
 def _write_expanded_class_prediction_csvs(
@@ -837,7 +955,7 @@ def _write_expanded_class_prediction_csvs(
     dataset,
     score_rows: list[tuple[str, str, str]],
 ) -> None:
-    """按原测试表复制一份并追加独占类别预测，原表不改。"""
+    """按原表复制一份并追加独占类别预测，原表不改。"""
     table = getattr(dataset, "sample_path_table", None)
     csv_paths = [Path(path) for path in (getattr(dataset, "csv_paths", []) or [])]
     if table is None or not csv_paths:
