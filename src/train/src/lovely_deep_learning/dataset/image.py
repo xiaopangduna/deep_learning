@@ -35,6 +35,9 @@ class ImageDataset(BaseDataset):
     Note:
         给了均值和方差就先反归一化。没给时只接受 [0, 1] 或 [0, 255]。
         均值和方差的默认值由子类决定。
+        可视化回调固定调用 ``convert_img_from_tensor_to_numpy``。
+        子类 ``__getitem__`` 的 ``net_in`` 需要包含 ``img_path`` 和 ``img_tv_transformed``。
+        画框和写类别文字的方法名由子类约定，本类不规定。
     """
 
     def __init__(

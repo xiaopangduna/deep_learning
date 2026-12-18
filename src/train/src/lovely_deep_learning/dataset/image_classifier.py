@@ -68,6 +68,10 @@ class ImageClassifierDataset(ImageDataset):
         分组里某个原始 id 在当前 CSV 中没有行时写警告日志。筛选后某个训练 id 没有样本时只警告。
         检查图像时只读文件头，并按 EXIF 交换宽高。
         背景行数是正样本数乘 background_ratio 后四舍五入。禁区使用类别过滤前、落在图内的全部归一化框。
+        分类可视化回调固定调用 ``class_name_for_id`` 和
+        ``draw_target_and_predict_label_on_numpy``。测试写混淆矩阵时读取
+        ``map_class_id_to_class_name``。结果表扩列读取 ``sample_path_table``、
+        ``csv_paths`` 和 ``key_map``。
     """
 
     DEFAULT_KEY_MAP = {
