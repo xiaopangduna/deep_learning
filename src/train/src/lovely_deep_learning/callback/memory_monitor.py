@@ -1,3 +1,13 @@
+# -*- coding: utf-8 -*-
+"""
+@File    :   memory_monitor.py
+@Time    :   2026/12/18
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   定期把训练进程和子进程的内存写入 CSV。
+"""
+
 from __future__ import annotations
 
 import csv
@@ -9,23 +19,23 @@ import lightning.pytorch as pl
 
 
 def _read_vm_rss_kb(pid: int) -> int:
-    """Return VmRSS in kB for pid; 0 when unavailable."""
+    """读取进程的常驻内存，单位 kB，读不到时返回 0。"""
     try:
-        with open(f"/proc/{pid}/status", "r", encoding="utf-8") as f:
-            for line in f:
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8") as handle:
+            for line in handle:
                 if line.startswith("VmRSS:"):
-                    # Format: VmRSS:   123456 kB
-                    parts = line.split()
-                    return int(parts[1])
+                    # VmRSS 行的格式是 ``VmRSS:   123456 kB``。
+                    return int(line.split()[1])
     except (FileNotFoundError, ProcessLookupError, PermissionError, ValueError):
         return 0
     return 0
 
 
 def _read_available_mem_kb() -> int:
+    """读取系统可用内存，单位 kB，读不到时返回 0。"""
     try:
-        with open("/proc/meminfo", "r", encoding="utf-8") as f:
-            for line in f:
+        with open("/proc/meminfo", "r", encoding="utf-8") as handle:
+            for line in handle:
                 if line.startswith("MemAvailable:"):
                     return int(line.split()[1])
     except (FileNotFoundError, PermissionError, ValueError):
@@ -34,32 +44,54 @@ def _read_available_mem_kb() -> int:
 
 
 def _read_children_pids(pid: int) -> list[int]:
-    """Read direct children pids from procfs."""
+    """读取进程的直接子进程号，读不到时返回空列表。"""
     try:
-        with open(f"/proc/{pid}/task/{pid}/children", "r", encoding="utf-8") as f:
-            raw = f.read().strip()
+        with open(f"/proc/{pid}/task/{pid}/children", "r", encoding="utf-8") as handle:
+            raw = handle.read().strip()
     except (FileNotFoundError, ProcessLookupError, PermissionError):
         return []
     if not raw:
         return []
-    out: list[int] = []
+    pids: list[int] = []
     for token in raw.split():
         try:
-            out.append(int(token))
+            pids.append(int(token))
         except ValueError:
             continue
-    return out
+    return pids
 
 
 class MemoryMonitorCallback(pl.Callback):
-    """
-    Periodically logs CPU memory usage (RSS) to CSV.
+    """定期把 CPU 内存写入 CSV。
 
-    It records the trainer process memory and direct child process memory
-    (typically DataLoader workers), so long runs can be diagnosed post-mortem.
+    记录训练进程和直接子进程的常驻内存。子进程通常是 DataLoader worker，
+    长时间训练结束后可以据此回看内存。
+
+    Methods:
+        on_fit_start: 创建 CSV 并写入表头和第一行。
+        on_train_batch_end: 按步数间隔追加一行。
+        on_fit_end: 训练结束时再写一行。
+
+    Attributes:
+        save_dir: CSV 所在目录。
+        filename: CSV 文件名。
+        log_every_n_steps: 每隔多少个 global step 记录一次。
+        csv_path: 已经打开的 CSV 路径。尚未开始训练时为 ``None``。
     """
 
-    def __init__(self, save_dir: str = "logs/memory", filename: str = "memory_usage.csv", log_every_n_steps: int = 200):
+    def __init__(
+        self,
+        save_dir: str = "logs/memory",
+        filename: str = "memory_usage.csv",
+        log_every_n_steps: int = 200,
+    ):
+        """记下输出位置和记录间隔。
+
+        Args:
+            save_dir: CSV 所在目录。
+            filename: CSV 文件名。
+            log_every_n_steps: 记录间隔。小于 1 时按 1 处理。
+        """
         super().__init__()
         self.save_dir = Path(save_dir)
         self.filename = filename
@@ -68,11 +100,16 @@ class MemoryMonitorCallback(pl.Callback):
         self._last_logged_step = -1
 
     def on_fit_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        """创建 CSV，写入表头和训练开始时的一行。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+        """
         self.save_dir.mkdir(parents=True, exist_ok=True)
         self.csv_path = self.save_dir / self.filename
-        with self.csv_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(
+        with self.csv_path.open("w", newline="", encoding="utf-8") as handle:
+            csv.writer(handle).writerow(
                 [
                     "timestamp",
                     "epoch",
@@ -96,6 +133,15 @@ class MemoryMonitorCallback(pl.Callback):
         batch,
         batch_idx: int,
     ) -> None:
+        """到达记录间隔时追加一行内存。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+            outputs: 本 batch 的 step 输出。本回调不读取它。
+            batch: 本 batch 的数据。本回调不读取它。
+            batch_idx: 本 batch 在 epoch 里的下标。
+        """
         step = trainer.global_step
         if step == self._last_logged_step:
             return
@@ -104,19 +150,23 @@ class MemoryMonitorCallback(pl.Callback):
         self._write_row(trainer=trainer, batch_idx=batch_idx)
 
     def on_fit_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        """训练结束时再写一行内存。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+        """
         self._write_row(trainer=trainer, batch_idx=-1)
 
     def _write_row(self, trainer: pl.Trainer, batch_idx: int) -> None:
+        """把当前进程和子进程的内存追加到 CSV。"""
         if self.csv_path is None:
             return
 
         main_pid = os.getpid()
         main_rss_kb = _read_vm_rss_kb(main_pid)
-        child_pids = _read_children_pids(main_pid)
-        child_rss = [_read_vm_rss_kb(pid) for pid in child_pids]
-        child_rss = [v for v in child_rss if v > 0]
-        mem_available_kb = _read_available_mem_kb()
-
+        child_rss = [_read_vm_rss_kb(pid) for pid in _read_children_pids(main_pid)]
+        child_rss = [value for value in child_rss if value > 0]
         row = [
             datetime.now().isoformat(timespec="seconds"),
             trainer.current_epoch,
@@ -127,8 +177,8 @@ class MemoryMonitorCallback(pl.Callback):
             len(child_rss),
             sum(child_rss),
             max(child_rss) if child_rss else 0,
-            mem_available_kb,
+            _read_available_mem_kb(),
         ]
-        with self.csv_path.open("a", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerow(row)
+        with self.csv_path.open("a", newline="", encoding="utf-8") as handle:
+            csv.writer(handle).writerow(row)
         self._last_logged_step = trainer.global_step
