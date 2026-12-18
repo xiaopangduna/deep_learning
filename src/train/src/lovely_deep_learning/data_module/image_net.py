@@ -5,17 +5,19 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   按 ILSVRC 列表生成 ImageNet 分类 CSV。不下载、不读 JPEG。
+@Desc    :   按 ILSVRC 列表生成带全图框的 ImageNet 分类 CSV。不下载整库。
 """
 
 import logging
 import os
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List
 
 import pandas as pd
 
+from ..utils.image import image_file_wh
 from .image_classifier import ImageClassifierDataModule
 
 logger = logging.getLogger(__name__)
@@ -23,12 +25,28 @@ logger = logging.getLogger(__name__)
 _REL_DATA = Path("ILSVRC/Data/CLS-LOC")
 _REL_ANN = Path("ILSVRC/Annotations/CLS-LOC")
 _REL_SETS = Path("ILSVRC/ImageSets/CLS-LOC")
+_LABELED_COLUMNS = (
+    "path_img",
+    "class_name",
+    "class_id",
+    "cx",
+    "cy",
+    "w",
+    "h",
+    "img_w",
+    "img_h",
+)
+_PREDICT_COLUMNS = ("path_img", "cx", "cy", "w", "h", "img_w", "img_h")
+_FULL_FRAME = {"cx": 0.5, "cy": 0.5, "w": 1, "h": 1}
+_PLACEHOLDER_WH = (1, 1)
+_WH_WORKERS = 16
 
 
 def generate_imagenet_csvs(dataset_dir, *, overwrite: bool = False) -> None:
     """按 ImageSets 和 val XML 在 dataset_dir 下写 train、val、test、predict CSV。
 
-    不读取 JPEG。dataset_dir/ILSVRC 可以是软链接。path_img 仍相对 dataset_dir。
+    整张图写成 cx=cy=0.5、w=h=1。图像已解开时读文件头写 img_w、img_h。
+    dataset_dir/ILSVRC 可以是软链接。path_img 仍相对 dataset_dir。
     四个 CSV 都在且 overwrite 为 False 时跳过写入，但仍检查 ImageSets 和 val 标注。
 
     Args:
@@ -52,11 +70,12 @@ def generate_imagenet_csvs(dataset_dir, *, overwrite: bool = False) -> None:
 
     sets_dir = root / _REL_SETS
     synset_to_idx = _class_synset_to_idx(sets_dir / "train_cls.txt")
-    train_rows = _train_rows(sets_dir / "train_cls.txt", synset_to_idx)
+    train_rows = _with_full_frame_boxes(root, _train_rows(sets_dir / "train_cls.txt", synset_to_idx))
     val_rows, skipped_val = _val_rows(sets_dir / "val.txt", root / _REL_ANN / "val", synset_to_idx)
     if skipped_val:
         logger.warning("跳过 %d 条 val（XML 缺失、解析失败或未知 synset）", skipped_val)
-    test_rows = _test_rows(sets_dir / "test.txt")
+    val_rows = _with_full_frame_boxes(root, val_rows)
+    test_rows = _with_full_frame_boxes(root, _test_rows(sets_dir / "test.txt"))
     _write_imagenet_tables(csv_paths, train_rows, val_rows, test_rows)
     counts = (len(train_rows), len(val_rows), len(test_rows), len(test_rows))
     _log_imagenet_csvs("已写入", csv_paths, counts)
@@ -147,13 +166,40 @@ def _write_imagenet_tables(
     val_rows: list[dict],
     test_rows: list[dict],
 ) -> None:
-    """把四份表写到磁盘。test 和 predict 都只有 path_img。"""
+    """把四份表写到磁盘。test 和 predict 带全图框，没有类别列。"""
     train_csv, val_csv, test_csv, predict_csv = csv_paths
-    labeled = ["path_img", "class_name", "class_id"]
-    pd.DataFrame(train_rows, columns=labeled).to_csv(train_csv, index=False)
-    pd.DataFrame(val_rows, columns=labeled).to_csv(val_csv, index=False)
-    pd.DataFrame(test_rows, columns=["path_img"]).to_csv(test_csv, index=False)
-    pd.DataFrame(test_rows, columns=["path_img"]).to_csv(predict_csv, index=False)
+    pd.DataFrame(train_rows, columns=list(_LABELED_COLUMNS)).to_csv(train_csv, index=False)
+    pd.DataFrame(val_rows, columns=list(_LABELED_COLUMNS)).to_csv(val_csv, index=False)
+    pd.DataFrame(test_rows, columns=list(_PREDICT_COLUMNS)).to_csv(test_csv, index=False)
+    pd.DataFrame(test_rows, columns=list(_PREDICT_COLUMNS)).to_csv(predict_csv, index=False)
+
+
+def _with_full_frame_boxes(root: Path, rows: list[dict]) -> list[dict]:
+    """给每行补上整图框。图像在时读文件头宽高，否则写占位宽高。"""
+    if not rows:
+        return rows
+    sizes = _read_image_sizes([root / row["path_img"] for row in rows])
+    boxed = []
+    for row, (width, height) in zip(rows, sizes):
+        item = dict(row)
+        item.update(_FULL_FRAME)
+        item["img_w"] = width
+        item["img_h"] = height
+        boxed.append(item)
+    return boxed
+
+
+def _read_image_sizes(paths: list[Path]) -> list[tuple[int, int]]:
+    """并行读取图像宽高。打不开时返回占位宽高。"""
+    workers = min(_WH_WORKERS, max(1, len(paths)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(_image_wh_or_placeholder, paths, chunksize=256))
+
+
+def _image_wh_or_placeholder(path: Path) -> tuple[int, int]:
+    """读一张图转正后的宽高。文件不存在或解不开时用占位值。"""
+    size = image_file_wh(str(path))
+    return _PLACEHOLDER_WH if size is None else size
 
 
 def _check_ilsvrc_link(root: Path) -> None:
@@ -222,7 +268,8 @@ class ImageNetDataModule(ImageClassifierDataModule):
         生成 CSV 需要 ILSVRC/Annotations/CLS-LOC/val/*.xml，以及
         ImageSets/CLS-LOC 下的 train_cls.txt、val.txt、test.txt。
         图片目录可以还没解压。path_img 仍写成 ILSVRC/Data/CLS-LOC/...。
-        train.csv、val.csv 带类别列。test.csv 和 predict.csv 只有 path_img，来自 test.txt。
+        整张图写成 cx=cy=0.5、w=h=1。图像已解开时 img_w、img_h 来自文件头。
+        train.csv、val.csv 带类别列。test.csv 和 predict.csv 没有类别列，来自 test.txt。
         key_map 必须包含框列。整图默认 min_side_px 为 0、background_ratio 为 0。
     """
 

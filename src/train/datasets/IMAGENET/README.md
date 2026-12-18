@@ -62,20 +62,20 @@ unzip -q imagenet-object-localization-challenge.zip -d ./ \
 ln -s /data/imagenet datasets/IMAGENET/imagenet
 ```
 
-`/data/imagenet` 里面就是 zip 和 `ILSVRC/`。CSV 里的 `path_img` 相对 `imagenet/`，写成 `ILSVRC/Data/CLS-LOC/...`，不会把软链接展开成绝对路径。
+`/data/imagenet` 里面就是 zip 和 `ILSVRC/`。本机完整解开的一份在 `/home/huangwenhua/project/dataset/IMAGENET/imagenet-object-localization-challenge`，其中已有 `train/`、`val/`、`test/`。CSV 里的 `path_img` 相对 `imagenet/`，写成 `ILSVRC/Data/CLS-LOC/...`，不会把软链接展开成绝对路径。
 
 ## 生成 CSV
 
-ImageSets 和 val XML 解开并完成软链接后即可生成。脚本不打开 JPEG，图片可以还在压缩包里。`class_id` 是 `train_cls.txt` 里 synset 的字典序；官方列表有全部 1000 类时，与 train 文件夹名字典序相同。
+ImageSets 和 val XML 解开并完成软链接后即可生成。`class_id` 是 `train_cls.txt` 里 synset 的字典序；官方列表有全部 1000 类时，与 train 文件夹名字典序相同。整张图写成 `cx=cy=0.5`、`w=h=1`。对应 JPEG 已解开时，脚本读文件头写入 `img_w`、`img_h`；图片还在压缩包里时这两列先写占位值，训练读图时再改正。
 
-`train.csv` 来自 `train_cls.txt`。`val.csv` 的类别来自对应 XML 的第一个 object name；XML 缺失、解析失败或 synset 不在 `train_cls.txt` 里的行会跳过。`test.csv` 与 `predict.csv` 都只有 `path_img`，来自 `test.txt`。测试集没有标签，实验 YAML 的 `test_csv_paths` 指向 `val.csv`。
+`train.csv` 来自 `train_cls.txt`。`val.csv` 的类别来自对应 XML 的第一个 object name；XML 缺失、解析失败或 synset 不在 `train_cls.txt` 里的行会跳过。`test.csv` 与 `predict.csv` 没有类别列，来自 `test.txt`，但仍带全图框。测试集没有标签，实验 YAML 的 `test_csv_paths` 指向 `val.csv`。
 
 ```bash
 python datasets/IMAGENET/imagenet_to_csv.py
 python datasets/IMAGENET/imagenet_to_csv.py --overwrite
 ```
 
-四个 CSV 都已存在时跳过写入，但每次仍检查 ImageSets 和 val 标注。首次 `fit` 的 `prepare_data` 做同样的事，不必为了训练再跑一遍脚本。`--overwrite` 用于这些小文件变了之后重写。没有对应 JPEG 的行也会写进表，读图时才会失败。只有 val 图片时可以跑 `validate` / `test`。
+四个 CSV 都已存在时跳过写入，但每次仍检查 ImageSets 和 val 标注。首次 `fit` 的 `prepare_data` 做同样的事，不必为了训练再跑一遍脚本。`--overwrite` 用于这些小文件变了之后重写，例如补框列或图片刚解开之后重写宽高。没有对应 JPEG 的行也会写进表，读图时才会失败。训练需要 `train/` 图片；只有 val 图片时可以跑 `validate` / `test`。
 
 缺下面任一路径会在生成时抛 `FileNotFoundError`。`imagenet` 若是断掉的软链接，会报 `dataset_dir` 不存在。
 
@@ -119,15 +119,15 @@ datasets/IMAGENET/
 `train.csv` / `val.csv`：
 
 ```text
-path_img,class_name,class_id
-ILSVRC/Data/CLS-LOC/train/n01440764/n01440764_18.JPEG,n01440764,0
+path_img,class_name,class_id,cx,cy,w,h,img_w,img_h
+ILSVRC/Data/CLS-LOC/train/n01440764/n01440764_18.JPEG,n01440764,0,0.5,0.5,1,1,500,375
 ```
 
 `test.csv` / `predict.csv`：
 
 ```text
-path_img
-ILSVRC/Data/CLS-LOC/test/ILSVRC2012_test_00000001.JPEG
+path_img,cx,cy,w,h,img_w,img_h
+ILSVRC/Data/CLS-LOC/test/ILSVRC2012_test_00000001.JPEG,0.5,0.5,1,1,500,375
 ```
 
 ## YAML

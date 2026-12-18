@@ -18,8 +18,4 @@ def test_COCO8_object_detect_fit():
         text=True,
         timeout=180,
     )
-    if result.returncode != 0:
-        print(result.stdout)
-        print(result.stderr)
-    assert result.returncode == 0
-
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"

@@ -50,7 +50,7 @@ trainer:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
-        name: image_classifiter_IMAGE_NETTE  
+        name: image_classifiter_IMAGE_NETTE_mobilenet_v2  
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler

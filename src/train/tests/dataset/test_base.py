@@ -1,4 +1,3 @@
-import pytest
 from pathlib import Path
 
 from lovely_deep_learning.dataset.base import BaseDataset

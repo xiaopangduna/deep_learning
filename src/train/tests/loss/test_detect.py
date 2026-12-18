@@ -1,12 +1,10 @@
 """
-对照 Ultralytics YOLOv8 的工具函数与 ``v8DetectionLoss``，验证 ``loss.object_detect`` 中
-几何解码与 **自研** ``DetectionLossYOLOv8`` 是否与官方前向 **逐分量** 完全一致。
+对照 Ultralytics YOLOv8 的工具函数，验证 ``loss.object_detect`` 中
+几何解码是否与官方前向一致。
 
 说明
 ----
 - **CIoU、make_anchors、DFL 期望 + dist2bbox**：与 ``ultralytics.utils`` 对齐（``allclose``）。
-- **总损失**：``DetectionLossYOLOv8.forward_loss_vec`` 应与 ``v8DetectionLoss`` 返回的第一个 ``(3,)``
-  张量 **完全一致**（同一 ``preds``、``batch``、超参）；对照测试使用 ``datasets/COCO8`` 真实标注。
 """
 
 from __future__ import annotations
@@ -15,32 +13,19 @@ from pathlib import Path
 
 import pytest
 import torch
-import torchvision.transforms.v2 as T
-import yaml
 
 from ultralytics.utils.metrics import bbox_iou
 from ultralytics.utils.tal import dist2bbox as u_dist2bbox
 from ultralytics.utils.tal import make_anchors as u_make_anchors
 
-from lovely_deep_learning.dataset.object_detect import ObjectDetectDataset
 from lovely_deep_learning.loss.object_detect import (
-    DetectionLossYOLOv8,
     _bbox_ciou,
     _dist2bbox,
     _dfl_decode,
     build_flat_anchor_points_and_strides_from_multiscale_feats,
-    merge_yolov8_hyp_args,
-    _V8LossAdapter,
 )
-# instantiate_structure_net 已从 module.base 挪到 model.structure_net。
-# 代码定版前不改测试逻辑，下面依赖该导入的测试整段停用。
-# from lovely_deep_learning.module.base import instantiate_structure_net
-# 与仓库内实验配置一致，便于本地跑 pytest
+
 _YOLO_PT = Path(__file__).resolve().parents[2] / "pretrained_models" / "yolov8n.pt"
-_YAML = Path(__file__).resolve().parents[2] / "configs" / "models" / "yolov8_n.yaml"
-_COCO_ROOT = Path(__file__).resolve().parents[2] / "datasets" / "COCO8"
-_COCO_TRAIN_CSV = _COCO_ROOT / "train.csv"
-_COCO_MAP = _COCO_ROOT / "map_class_id_to_class_name.csv"
 
 
 def test_ciou_matches_ultralytics_bbox_iou_xyxy():
@@ -108,39 +93,6 @@ def test_dfl_decode_and_dist2bbox_match_ultralytics():
     assert torch.allclose(pred_m, pred_u, atol=1e-6, rtol=1e-5)
 
 
-# instantiate_structure_net 已从 module.base 挪到 model.structure_net。
-# 代码定版前不改测试逻辑，本测试整段停用。
-# @pytest.mark.skipif(not _YOLO_PT.is_file(), reason="pretrained yolov8n.pt not found")
-# def test_dagnet_loss_finite_on_random_batch():
-#     """``DetectionLossYOLOv8`` 在随机 batch 上可前向、可反传。"""
-#     with open(_YAML, encoding="utf-8") as f:
-#         cfg = yaml.safe_load(f)
-#     net = instantiate_structure_net(cfg)
-#     net.train()
-#     det = net.layers[net.layers_config[-1]["name"]]
-#     crit = DetectionLossYOLOv8(nc=det.nc, reg_max=det.reg_max, stride=det.stride)
-#     b, h, w = 2, 640, 640
-#     img = torch.rand(b, 3, h, w)
-#     preds = net([img])[0]
-#     batch = {
-#         "img": img,
-#         "batch_idx": torch.tensor([0.0, 0.0, 1.0]),
-#         "cls": torch.tensor([0.0, 3.0, 5.0]),
-#         "bboxes": torch.tensor(
-#             [[0.5, 0.5, 0.1, 0.1], [0.2, 0.3, 0.05, 0.05], [0.4, 0.4, 0.1, 0.2]]
-#         ),
-#     }
-#     loss = crit(
-#         preds,
-#         batch_idx=batch["batch_idx"],
-#         cls=batch["cls"],
-#         bboxes=batch["bboxes"],
-#     )
-#     assert loss.ndim == 0
-#     assert torch.isfinite(loss)
-#     loss.backward()
-
-
 @pytest.mark.skipif(not _YOLO_PT.is_file(), reason="pretrained yolov8n.pt not found")
 def test_ultralytics_v8_loss_finite_same_batch():
     """官方 ``v8DetectionLoss`` 在同一 ``batch`` 上可运行（供与上面对照，数值不要求相等）。"""
@@ -169,72 +121,3 @@ def test_ultralytics_v8_loss_finite_same_batch():
     preds = m.forward(batch["img"])
     loss_vec2, _ = crit(preds, batch)
     assert torch.allclose(loss_vec, loss_vec2)
-
-
-# instantiate_structure_net 已从 module.base 挪到 model.structure_net。
-# 代码定版前不改测试逻辑，本测试整段停用。
-# @pytest.mark.skipif(not _YOLO_PT.is_file(), reason="pretrained yolov8n.pt not found")
-# @pytest.mark.skipif(not _COCO_TRAIN_CSV.is_file(), reason="datasets/COCO8/train.csv not found")
-# @pytest.mark.skipif(not _COCO_MAP.is_file(), reason="COCO8 class map csv not found")
-# def test_detect_loss_matches_v8_detection_loss_coco8():
-#     """
-#     自研 ``DetectionLossYOLOv8`` 与 ``v8DetectionLoss`` 在 **同一 preds、同一 batch** 下
-#     三个分量（已含 gain 与 batch_size）应与官方 **逐元素一致**；数据来自 ``datasets/COCO8``。
-#     """
-#     from ultralytics.utils.loss import v8DetectionLoss
-#
-#     torch.manual_seed(0)
-#     with open(_YAML, encoding="utf-8") as f:
-#         cfg = yaml.safe_load(f)
-#     dag = instantiate_structure_net(cfg)
-#     dag.train()
-#
-#     tf = T.Compose(
-#         [
-#             T.Resize((640, 640)),
-#             T.ToDtype(torch.float32, scale=True),
-#         ]
-#     )
-#     ds = ObjectDetectDataset(
-#         [_COCO_TRAIN_CSV],
-#         key_map={"img_path": "path_img", "object_label_path": "path_label_detect_yolo"},
-#         transform=tf,
-#         map_class_id_to_class_name=_COCO_MAP,
-#     )
-#     assert len(ds) >= 2, "COCO8 train.csv should have at least 2 samples"
-#     s0, s1 = ds[0], ds[1]
-#     collate = ObjectDetectDataset.get_collate_fn_for_dataloader()
-#     net_in, net_out = collate([s0, s1])
-#     imgs = torch.stack([item["img"] for item in net_in], dim=0)
-#     # v8DetectionLoss 期望 batch dict 中含展平后的 batch_idx/cls/bboxes；我们复用自研 loss 的内部展平逻辑。
-#     flat = DetectionLossYOLOv8._flatten_collated_net_out_for_loss(
-#         net_out, imgs.device, net_in=net_in
-#     )
-#     batch = {"img": imgs, **flat}
-#     img = batch["img"]
-#     preds = dag([img])[0]
-#
-#     hyp = merge_yolov8_hyp_args(7.5, 0.5, 1.5)
-#     det = dag.layers[dag.layers_config[-1]["name"]]
-#     crit_ours = DetectionLossYOLOv8(
-#         nc=det.nc,
-#         reg_max=det.reg_max,
-#         stride=det.stride,
-#         box_gain=7.5,
-#         cls_gain=0.5,
-#         dfl_gain=1.5,
-#         tal_topk=10,
-#     )
-#     loss_vec_ours = crit_ours.forward_loss_vec(
-#         preds,
-#         net_out=net_out,
-#         net_in=net_in,
-#     )
-#
-#     adapter = _V8LossAdapter(dag, hyp)
-#     crit_v8 = v8DetectionLoss(adapter, tal_topk=10)
-#     loss_vec_v8, _ = crit_v8(preds, batch)
-#
-#     assert loss_vec_ours.shape == (3,)
-#     assert torch.allclose(loss_vec_ours, loss_vec_v8, atol=0.0, rtol=0.0)
-#     assert torch.allclose(loss_vec_ours.sum(), loss_vec_v8.sum(), atol=0.0, rtol=0.0)

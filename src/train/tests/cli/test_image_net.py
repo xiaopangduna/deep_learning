@@ -10,16 +10,11 @@ def test_ImageNet_image_classifier_fit():
             "scripts/train.py",
             "fit",
             "--config",
-            "configs/experiments/image_classifiter_IMAGE_NET.yaml",
+            "configs/experiments/image_classifiter/image_classifiter_IMAGE_NET.yaml",
             "--trainer.fast_dev_run",
             "true",
         ],
         capture_output=True,
         text=True,
-        # timeout=60,
     )
-    if result.returncode != 0:
-        print(result.stdout)
-        print(result.stderr)
-    assert result.returncode == 0
-
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"

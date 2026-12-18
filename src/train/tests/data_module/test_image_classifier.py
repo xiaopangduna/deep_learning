@@ -1,5 +1,3 @@
-import pytest
-
 from torchvision.transforms import v2
 import torch
 

@@ -1,7 +1,5 @@
 import torch.nn as nn
 
-import pytest
-
 from lovely_deep_learning.utils.factory import dynamic_class_instantiate_from_string
 
 
