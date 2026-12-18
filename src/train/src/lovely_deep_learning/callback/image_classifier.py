@@ -54,6 +54,15 @@ logger = logging.getLogger(__name__)
 _CLASS_PRED_COLUMNS = ("pred_class_id", "pred_class_name", "pred_confidence")
 
 
+def _loader_dataset(loader):
+    """取出 dataloader 上的 dataset，列表时取第一个。"""
+    if loader is None:
+        return None
+    if isinstance(loader, (list, tuple)):
+        loader = loader[0] if loader else None
+    return getattr(loader, "dataset", None)
+
+
 class LogImageClassifierValVisualizationCallback(pl.Callback):
     """把验证集分类样本写入 TensorBoard。
 
@@ -354,7 +363,7 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
 
     Attributes:
         test_only_save_mistake: 为真时只保存预测错误的样本图。
-        max_per_pair: 每个真值-预测目录最多保存的图片数。为空时不限制。
+        max_per_pair: 每个真值-预测目录最多保存的图片数。默认 8。为空时不限制。
         save_dir_test: 测试图片目录。尚未准备时为 ``None``。
         csv_table_test: 逐图测试结果。
 
@@ -362,21 +371,23 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         框级测试表带 ``detection_id`` 时，另按原表复制一份，追加
         ``pred_class_id``、``pred_class_name``、``pred_confidence``。
         没跑到的框这三列留空。原表不改。整图分类没有 ``detection_id``，
-        不写这份表。
+        不写这份表。不保存的样本不还原图像，也不画标签。
+        全部产物只写本地，不进 TensorBoard。只处理 0 号测试 dataloader。
+        画图或写盘失败时记下日志，继续处理后续样本和表格。
     """
 
     def __init__(
         self,
         save_dir: str | None = None,
         test_only_save_mistake: bool = True,
-        max_per_pair: int | None = None,
-    ):
+        max_per_pair: int | None = 8,
+    ) -> None:
         """记下输出目录和错分图的保存范围。
 
         Args:
             save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
             test_only_save_mistake: 测试时是否只保存预测错误的样本图。
-            max_per_pair: 每个真值-预测目录最多保存的图片数。为 ``None`` 时不限制。
+            max_per_pair: 每个真值-预测目录最多保存的图片数。默认 8。为 ``None`` 时不限制。
 
         Raises:
             ValueError: ``max_per_pair`` 为负数。
@@ -416,48 +427,36 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
             outputs: 本 batch 的 step 输出。
             batch: 本 batch 的数据。
             batch_idx: 本 batch 在 epoch 里的下标。本回调不读取它。
-            dataloader_idx: 当前 dataloader 的下标。只有 0 号写入框级预测行。
+            dataloader_idx: 当前 dataloader 的下标。只处理 0 号。
         """
-        if not is_rank_zero(trainer) or outputs is None or not self._prepare_output_dirs(trainer):
+        if dataloader_idx != 0 or not is_rank_zero(trainer) or not isinstance(outputs, dict):
             return
-        metric_preds = outputs.get("metric_preds")
-        if metric_preds is None:
+        if not self._prepare_output_dirs(trainer):
             return
-        dataset: ImageClassifierDataset = trainer.test_dataloaders.dataset
-        net_in, net_out = batch
-        pred_ids = metric_preds["pred_ids"]
-        pred_conf = metric_preds["pred_conf"]
+        try:
+            parsed = self._parse_test_batch(trainer, outputs, batch)
+        except Exception as exc:
+            logger.warning("测试 batch 解析失败，%s", exc)
+            return
+        if parsed is None:
+            return
+        dataset, net_in, net_out, pred_ids, pred_conf = parsed
         for index in range(len(net_in)):
-            self._record_test_sample(
-                dataset,
-                net_in[index],
-                net_out,
-                pred_ids,
-                pred_conf,
-                index,
-                dataloader_idx,
-            )
+            self._record_test_sample(dataset, net_in[index], net_out, pred_ids, pred_conf, index)
 
     def on_test_end(self, trainer, pl_module):
         """写混淆矩阵、逐类指标、逐图 CSV 和框级预测表。
 
         Args:
             trainer: 当前训练器。
-            pl_module: 当前模块。
+            pl_module: 当前模块。本回调不读取它。
         """
-        if not is_rank_zero(trainer):
+        if not is_rank_zero(trainer) or not self._prepare_output_dirs(trainer):
             return
-        if self._test_target_ids and self._prepare_output_dirs(trainer):
-            self._write_test_metrics(trainer, pl_module)
-        if self.csv_table_test and self.save_dir is not None:
-            write_rows_csv(
-                self.save_dir / "test_results.csv",
-                self.csv_table_test,
-                "预测结果已保存到: %s",
-            )
-        if self._prepare_output_dirs(trainer) and self._class_score_rows:
-            dataset = getattr(getattr(trainer, "test_dataloaders", None), "dataset", None)
-            _write_expanded_class_prediction_csvs(self.save_dir, dataset, self._class_score_rows)
+        try:
+            self._write_test_outputs(trainer)
+        except Exception as exc:
+            logger.warning("测试评估落盘失败，%s", exc)
 
     def _prepare_output_dirs(self, trainer) -> bool:
         """准备测试图片目录，没有输出根目录时返回假。"""
@@ -467,6 +466,21 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         self.save_dir_test = path
         return True
 
+    def _parse_test_batch(self, trainer, outputs: dict[str, Any], batch: Any):
+        """取出本 batch 的数据集、输入、标注和预测。缺字段时返回空。"""
+        metric_preds = outputs.get("metric_preds")
+        if not isinstance(metric_preds, dict):
+            return None
+        if "pred_ids" not in metric_preds or "pred_conf" not in metric_preds:
+            logger.warning("测试输出缺少 pred_ids 或 pred_conf，跳过本 batch")
+            return None
+        dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
+        if dataset is None:
+            logger.warning("测试集不可用，跳过本 batch")
+            return None
+        net_in, net_out = batch
+        return dataset, net_in, net_out, metric_preds["pred_ids"], metric_preds["pred_conf"]
+
     def _record_test_sample(
         self,
         dataset: ImageClassifierDataset,
@@ -475,33 +489,31 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         pred_ids: torch.Tensor,
         pred_conf: torch.Tensor,
         index: int,
-        dataloader_idx: int,
     ) -> None:
-        """记录一个测试样本的预测，并按配置保存画好标签的图。"""
-        img_path = Path(sample["img_path"])
-        class_id = int(net_out["class_id"][index].item())
-        class_name = net_out["class_name"][index]
-        class_id_pred = int(pred_ids[index].item())
-        class_name_pred = dataset.class_name_for_id(class_id_pred)
-        confidence_pred = pred_conf[index].item()
+        """记录一个测试样本的预测。需要落盘时才还原图像并画标签。"""
+        try:
+            img_path = Path(sample["img_path"])
+            class_id = int(net_out["class_id"][index].item())
+            class_name = net_out["class_name"][index]
+            class_id_pred = int(pred_ids[index].item())
+            class_name_pred = dataset.class_name_for_id(class_id_pred)
+            confidence_pred = pred_conf[index].item()
+        except Exception as exc:
+            logger.warning("测试样本预测记录失败，%s", exc)
+            return
         is_correct = class_id == class_id_pred
         self._test_target_ids.append(class_id)
         self._test_pred_ids.append(class_id_pred)
-
-        img_np = _draw_classification_sample(
+        save_path = self._save_test_image_if_needed(
             dataset,
             sample,
-            class_name=class_name,
-            class_id=class_id,
-            class_name_pred=class_name_pred,
-            class_id_pred=class_id_pred,
-            class_id_conf=confidence_pred,
-        )
-        if not is_correct:
-            img_np = draw_error_pair_border(img_np, error_pair_bgr(class_id, class_id_pred))
-
-        save_path = self._maybe_save_test_image(
-            img_path, img_np, class_name, class_name_pred, is_correct
+            img_path,
+            class_id,
+            class_name,
+            class_id_pred,
+            class_name_pred,
+            confidence_pred,
+            is_correct,
         )
         self._append_test_row(
             img_path,
@@ -511,26 +523,69 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
             class_name_pred,
             confidence_pred,
             save_path,
-            dataloader_idx,
         )
 
-    def _maybe_save_test_image(
+    def _save_test_image_if_needed(
+        self,
+        dataset: ImageClassifierDataset,
+        sample: dict[str, Any],
+        img_path: Path,
+        class_id: int,
+        class_name: str,
+        class_id_pred: int,
+        class_name_pred: str,
+        confidence_pred: float,
+        is_correct: bool,
+    ) -> str:
+        """需要落盘时画图并保存。失败时返回空字符串。"""
+        if not self._should_save_test_image(class_name, class_name_pred, is_correct):
+            return ""
+        try:
+            img_np = _draw_classification_sample(
+                dataset,
+                sample,
+                class_name=class_name,
+                class_id=class_id,
+                class_name_pred=class_name_pred,
+                class_id_pred=class_id_pred,
+                class_id_conf=confidence_pred,
+            )
+            if not is_correct:
+                img_np = draw_error_pair_border(
+                    img_np, error_pair_bgr(class_id, class_id_pred)
+                )
+            return self._save_test_image(img_path, img_np, class_name, class_name_pred)
+        except Exception as exc:
+            logger.warning("测试图保存失败，%s", exc)
+            return ""
+
+    def _should_save_test_image(
+        self,
+        class_name: str,
+        class_name_pred: str,
+        is_correct: bool,
+    ) -> bool:
+        """按错分开关和每对上限判断这张测试图是否需要保存。"""
+        if self.test_only_save_mistake and is_correct:
+            return False
+        saved = self._saved_pairs.get((class_name, class_name_pred), 0)
+        return self.max_per_pair is None or saved < self.max_per_pair
+
+    def _save_test_image(
         self,
         img_path: Path,
         img_np: np.ndarray,
         class_name: str,
         class_name_pred: str,
-        is_correct: bool,
     ) -> str:
-        """按错分开关和每对上限保存一张测试图，未保存时返回空字符串。"""
+        """把一张测试图写入对应的真值-预测目录。写入失败时返回空字符串。"""
         pair_key = (class_name, class_name_pred)
         saved = self._saved_pairs.get(pair_key, 0)
-        under_cap = self.max_per_pair is None or saved < self.max_per_pair
-        if (self.test_only_save_mistake and is_correct) or not under_cap:
-            return ""
         pair_dir = self.save_dir_test / error_pair_dirname(class_name, class_name_pred)
         save_path = str(unique_jpg_path(pair_dir, img_path.stem))
-        cv2.imwrite(save_path, img_np)
+        if not cv2.imwrite(save_path, img_np):
+            logger.warning("测试图写入失败: %s", save_path)
+            return ""
         self._saved_pairs[pair_key] = saved + 1
         return save_path
 
@@ -543,9 +598,8 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         class_name_pred: str,
         confidence_pred: float,
         save_path: str,
-        dataloader_idx: int,
     ) -> None:
-        """追加一行逐图测试结果，并在 0 号 dataloader 上记下扩表预测。"""
+        """追加一行逐图测试结果，并记下扩表预测。"""
         self.csv_table_test.append(
             {
                 "img_path": str(img_path),
@@ -557,18 +611,34 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
                 "save_path": save_path,
             }
         )
-        if dataloader_idx == 0:
-            self._class_score_rows.append(
-                (
-                    str(class_id_pred),
-                    str(class_name_pred),
-                    format_optional_float(confidence_pred),
-                )
+        self._class_score_rows.append(
+            (
+                str(class_id_pred),
+                str(class_name_pred),
+                format_optional_float(confidence_pred),
             )
+        )
 
-    def _write_test_metrics(self, trainer, pl_module) -> None:
-        """写混淆矩阵、逐类指标和测试汇总，并把矩阵送到 TensorBoard。"""
-        dataset: ImageClassifierDataset = trainer.test_dataloaders.dataset
+    def _write_test_outputs(self, trainer) -> None:
+        """写出指标、逐图 CSV 和框级预测表。"""
+        if self._test_target_ids:
+            self._write_test_metrics(trainer)
+        if self.csv_table_test:
+            write_rows_csv(
+                self.save_dir / "test_results.csv",
+                self.csv_table_test,
+                "预测结果已保存到: %s",
+            )
+        if self._class_score_rows:
+            dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
+            _write_expanded_class_prediction_csvs(self.save_dir, dataset, self._class_score_rows)
+
+    def _write_test_metrics(self, trainer) -> None:
+        """写混淆矩阵、逐类指标和测试汇总。"""
+        dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
+        if dataset is None:
+            logger.warning("测试集不可用，跳过指标落盘")
+            return
         class_names = class_names_for_ids(
             dataset.map_class_id_to_class_name,
             self._test_target_ids,
@@ -578,14 +648,13 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
             self._test_target_ids, self._test_pred_ids, len(class_names)
         )
         matrix_path = self.save_dir / "confusion_matrix.png"
-        image_rgb = write_confusion_matrix_png(
+        write_confusion_matrix_png(
             self._test_target_ids,
             self._test_pred_ids,
             class_names,
             matrix_path,
             counts=counts,
         )
-        add_image_to_loggers(trainer, pl_module, "test/confusion_matrix", image_rgb)
         detail, summary = classification_tables(
             self._test_target_ids,
             self._test_pred_ids,
