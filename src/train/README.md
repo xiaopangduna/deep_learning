@@ -183,6 +183,8 @@ path_img
 
 ImageNette、ImageNet 的 CSV 由对应 DataModule 的 `prepare_data` 写出，也可以用 `datasets/` 下的脚本单独生成，见各目录 README。
 
+分类数据集默认把筛完的正样本表写到 `cache/image_classifier/`。CSV 内容和建表参数不变时，下次启动直接装表，跳过读 CSV、读图像文件头、改类别和筛框。背景行不进 cache。改 CSV、`key_map`、`class_groups` 或 `min_side_px` 会自动重建。只替换图像、CSV 不变时，删掉该目录后再训练。关闭 cache 时在 DataModule 里设 `cache_labels: false`。
+
 ### 目标检测
 
 训练 / 验证 / 测试 CSV 需要图像路径和 YOLO txt 标签路径：

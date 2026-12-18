@@ -31,6 +31,14 @@ from ..utils.sample_filter import (
 )
 from .base import BaseDataset
 from .image import ImageDataset
+from .table_cache import (
+    TABLE_CACHE_VERSION,
+    build_table_cache_spec,
+    load_table_cache,
+    save_table_cache,
+    table_cache_hash,
+    table_cache_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +70,16 @@ class ImageClassifierDataset(ImageDataset):
         background_ratio: 相对正样本数的背景块比例。0 表示不追加。
         background_iou: 背景块外扩后与禁区的重叠达到该值则重抽。范围 [0, 1]。
         kept_image_paths: 保留的正样本框所属图像。
+        cache_labels: 为 True 时读写分类样本表 cache。
+        cache_dir: cache 目录。None 表示使用默认目录。
 
     Note:
         带标签的表使用 DEFAULT_KEY_MAP，预测表使用 PREDICT_KEY_MAP。
         分组里某个原始 id 在当前 CSV 中没有行时写警告日志。筛选后某个训练 id 没有样本时只警告。
         检查图像时只读文件头，并按 EXIF 交换宽高。
         背景行数是正样本数乘 background_ratio 后四舍五入。禁区使用类别过滤前、落在图内的全部归一化框。
+        cache_labels 为 True 时，筛完的正样本表写到 cache 目录。CSV 内容和建表参数的 hash 一致则直接装表，
+        跳过读 CSV、读图像文件头、改类别和筛框。背景行不进 cache。图像同名替换不会使 cache 失效。
         分类可视化回调固定调用 ``class_name_for_id`` 和
         ``draw_target_and_predict_label_on_numpy``。测试写混淆矩阵时读取
         ``map_class_id_to_class_name``。结果表扩列读取 ``sample_path_table``、
@@ -112,6 +124,8 @@ class ImageClassifierDataset(ImageDataset):
         background_ratio: float = 0.0,
         background_iou: float = 0.3,
         map_class_id_to_class_name: Optional[Dict[Any, str]] = None,
+        cache_labels: bool = True,
+        cache_dir: Optional[Union[str, Path]] = None,
     ):
         """读入框表，筛选后再按比例准备背景块。
 
@@ -131,6 +145,8 @@ class ImageClassifierDataset(ImageDataset):
             background_iou: 外扩后的背景块与禁区的 IoU，或二者互相盖住的比例，达到该值则重抽。范围 [0, 1]。
             map_class_id_to_class_name: 训练 id 到绘图名称。有类别列时忽略，名称按筛选结果生成。
                 没有类别列时使用这份映射；None 表示空映射。
+            cache_labels: 为 True 时读写分类样本表 cache。False 时每次现场建表。
+            cache_dir: cache 目录。None 时使用 ``cache/image_classifier``。
 
         Raises:
             FileNotFoundError: CSV 不存在。
@@ -151,47 +167,36 @@ class ImageClassifierDataset(ImageDataset):
             ValueError: 没有类别列时 background_ratio 大于 0。
             ValueError: background_ratio 大于 0，但 class_groups 里没有 background。
         """
-        if not key_map:
-            raise ValueError("key_map 必须传入")
-        if background_ratio < 0:
-            raise ValueError(f"background_ratio 不能为负，收到 {background_ratio}")
-        if not 0.0 <= background_iou <= 1.0:
-            raise ValueError(f"background_iou 须在 [0, 1]，收到 {background_iou}")
-        if box_scale <= 0:
-            raise ValueError(f"box_scale 须为正数，收到 {box_scale}")
-        if min_side_px < 0:
-            raise ValueError(f"min_side_px 不能为负，收到 {min_side_px}")
-        self.background_ratio = float(background_ratio)
-        self.background_iou = float(background_iou)
-        self.box_scale = float(box_scale)
-        self.min_side_px = float(min_side_px)
-        self._n_positive = 0
-        self._validate_csvs(csv_paths, key_map)
-        super().__init__(
-            csv_paths=csv_paths,
-            key_map=key_map,
-            transform=transform,
-            norm_mean=norm_mean,
-            norm_std=norm_std,
+        self._init_filter_args(
+            key_map,
+            box_scale,
+            min_side_px,
+            background_ratio,
+            background_iou,
         )
-        self._has_label = ("class_id" in self.sample_path_table.columns )
-
+        self.cache_labels = bool(cache_labels)
+        self.cache_dir = cache_dir
         self.class_groups, self.background_id = parse_class_groups(class_groups)
         self._given_class_names = normalize_class_name_map(map_class_id_to_class_name)
-        self.sample_path_table = self._build_table()
-        raw = self.sample_path_table
-        grouped = filter_class_groups(
-            raw,
-            self.class_groups,
-            has_label=self._has_label,
-            allow_background=True,
-            background_id=self.background_id,
-            background_name=self.BACKGROUND_NAME,
-            given_class_names=self._given_class_names,
+        self._n_positive = 0
+        restored = self._try_restore_table_cache(
+            csv_paths,
+            key_map,
+            transform,
+            norm_mean,
+            norm_std,
+            map_class_id_to_class_name,
         )
-        self.sample_path_table = grouped.kept
-        self.map_class_id_to_class_name = grouped.class_map
-        self._prepare_boxes(raw)
+        if restored:
+            return
+        self._build_from_csv(
+            csv_paths,
+            key_map,
+            transform,
+            norm_mean,
+            norm_std,
+        )
+        self._save_table_cache(csv_paths, key_map, map_class_id_to_class_name)
 
     def __getitem__(self, index: int):
         """按下标裁一块。图像按 EXIF 转正后再裁。
@@ -342,6 +347,192 @@ class ImageClassifierDataset(ImageDataset):
             **extra,
         )
 
+
+    def _init_filter_args(
+        self,
+        key_map: Dict[str, str],
+        box_scale: float,
+        min_side_px: float,
+        background_ratio: float,
+        background_iou: float,
+    ) -> None:
+        """检查并保存筛框、裁剪和背景参数。"""
+        if not key_map:
+            raise ValueError("key_map 必须传入")
+        if background_ratio < 0:
+            raise ValueError(f"background_ratio 不能为负，收到 {background_ratio}")
+        if not 0.0 <= background_iou <= 1.0:
+            raise ValueError(f"background_iou 须在 [0, 1]，收到 {background_iou}")
+        if box_scale <= 0:
+            raise ValueError(f"box_scale 须为正数，收到 {box_scale}")
+        if min_side_px < 0:
+            raise ValueError(f"min_side_px 不能为负，收到 {min_side_px}")
+        self.background_ratio = float(background_ratio)
+        self.background_iou = float(background_iou)
+        self.box_scale = float(box_scale)
+        self.min_side_px = float(min_side_px)
+
+    def _try_restore_table_cache(
+        self,
+        csv_paths: Sequence[Union[str, Path]],
+        key_map: Dict[str, str],
+        transform: Optional[Callable],
+        norm_mean: Optional[Sequence[float]],
+        norm_std: Optional[Sequence[float]],
+        map_class_id_to_class_name: Optional[Dict[Any, str]],
+    ) -> bool:
+        """cache 命中时恢复正样本表。未命中返回 False。"""
+        if not self.cache_labels:
+            return False
+        cache_hash, cache_file = self._table_cache_location(
+            csv_paths, key_map, map_class_id_to_class_name
+        )
+        payload = load_table_cache(cache_file, cache_hash)
+        if payload is None:
+            return False
+        if self.background_ratio > 0 and "background_index" not in payload:
+            return False
+        self._restore_table_cache(
+            csv_paths, key_map, transform, norm_mean, norm_std, payload
+        )
+        logger.info("已加载分类样本表 cache：%s", cache_file)
+        return True
+
+    def _restore_table_cache(
+        self,
+        csv_paths: Sequence[Union[str, Path]],
+        key_map: Dict[str, str],
+        transform: Optional[Callable],
+        norm_mean: Optional[Sequence[float]],
+        norm_std: Optional[Sequence[float]],
+        payload: Dict[str, Any],
+    ) -> None:
+        """用 cache 内容初始化样本表，需要时再抽背景。"""
+        positive_table = payload["positive_table"].copy()
+        super().__init__(
+            csv_paths=csv_paths,
+            key_map=key_map,
+            transform=transform,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
+            sample_path_table=positive_table,
+        )
+        self._has_label = bool(payload["has_label"])
+        self.map_class_id_to_class_name = dict(payload["class_map"])
+        self._n_positive = int(payload["n_positive"])
+        self.kept_image_paths = set(payload["kept_image_paths"])
+        if self.background_ratio > 0:
+            self._restore_background_index(payload["background_index"])
+            self.refresh_sample_path_table()
+
+    def _build_from_csv(
+        self,
+        csv_paths: Sequence[Union[str, Path]],
+        key_map: Dict[str, str],
+        transform: Optional[Callable],
+        norm_mean: Optional[Sequence[float]],
+        norm_std: Optional[Sequence[float]],
+    ) -> None:
+        """按 CSV 现场建表、改类别并筛框。"""
+        self._validate_csvs(csv_paths, key_map)
+        super().__init__(
+            csv_paths=csv_paths,
+            key_map=key_map,
+            transform=transform,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
+        )
+        self._has_label = "class_id" in self.sample_path_table.columns
+        self.sample_path_table = self._build_table()
+        raw = self.sample_path_table
+        grouped = filter_class_groups(
+            raw,
+            self.class_groups,
+            has_label=self._has_label,
+            allow_background=True,
+            background_id=self.background_id,
+            background_name=self.BACKGROUND_NAME,
+            given_class_names=self._given_class_names,
+        )
+        self.sample_path_table = grouped.kept
+        self.map_class_id_to_class_name = grouped.class_map
+        self._prepare_boxes(raw)
+
+    def _save_table_cache(
+        self,
+        csv_paths: Sequence[Union[str, Path]],
+        key_map: Dict[str, str],
+        map_class_id_to_class_name: Optional[Dict[Any, str]],
+    ) -> None:
+        """把筛完的正样本表写入 cache。关闭 cache 时直接返回。"""
+        if not self.cache_labels:
+            return
+        cache_hash, cache_file = self._table_cache_location(
+            csv_paths, key_map, map_class_id_to_class_name
+        )
+        payload: Dict[str, Any] = {
+            "version": TABLE_CACHE_VERSION,
+            "hash": cache_hash,
+            "has_label": self._has_label,
+            "class_map": dict(self.map_class_id_to_class_name),
+            "positive_table": self.sample_path_table.iloc[: self._n_positive].copy(),
+            "n_positive": self._n_positive,
+            "kept_image_paths": sorted(self.kept_image_paths),
+        }
+        if self.background_ratio > 0:
+            payload["background_index"] = self._background_index_payload()
+        save_table_cache(cache_file, payload)
+
+    def _table_cache_location(
+        self,
+        csv_paths: Sequence[Union[str, Path]],
+        key_map: Dict[str, str],
+        map_class_id_to_class_name: Optional[Dict[Any, str]],
+    ) -> tuple[str, Path]:
+        """计算当前 CSV 和建表参数对应的 hash 与 cache 路径。"""
+        resolved = [Path(path).expanduser().resolve() for path in csv_paths]
+        for path in resolved:
+            if not path.is_file():
+                raise FileNotFoundError(f"CSV 文件不存在：{path}")
+        spec = build_table_cache_spec(
+            resolved,
+            self._table_cache_build_fields(key_map, map_class_id_to_class_name),
+        )
+        cache_hash = table_cache_hash(spec)
+        return cache_hash, table_cache_path(cache_hash, self.cache_dir)
+
+    def _table_cache_build_fields(
+        self,
+        key_map: Dict[str, str],
+        map_class_id_to_class_name: Optional[Dict[Any, str]],
+    ) -> Dict[str, Any]:
+        """收集进入 cache hash 的建表参数。"""
+        return {
+            "key_map": dict(key_map),
+            "class_groups": self.class_groups,
+            "background_id": self.background_id,
+            "min_side_px": self.min_side_px,
+            "background_ratio": self.background_ratio,
+            "background_iou": self.background_iou,
+            "box_scale": self.box_scale,
+            "map_class_id_to_class_name": map_class_id_to_class_name,
+        }
+
+    def _background_index_payload(self) -> Dict[str, Any]:
+        """导出抽背景所需的禁区和正样本索引。"""
+        return {
+            "exclusion_boxes": self._exclusion_boxes,
+            "positive_image_paths": list(self._positive_image_paths),
+            "positive_wh": self._positive_wh,
+            "row_template": self._row_template,
+        }
+
+    def _restore_background_index(self, payload: Dict[str, Any]) -> None:
+        """从 cache 恢复抽背景所需的索引。"""
+        self._exclusion_boxes = payload["exclusion_boxes"]
+        self._positive_image_paths = list(payload["positive_image_paths"])
+        self._positive_wh = payload["positive_wh"]
+        self._row_template = payload["row_template"]
 
     @staticmethod
     def _validate_csvs(csv_paths: Sequence[Union[str, Path]], key_map: Dict[str, str]) -> None:

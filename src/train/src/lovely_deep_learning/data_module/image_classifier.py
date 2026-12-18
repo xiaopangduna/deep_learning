@@ -37,12 +37,15 @@ class ImageClassifierDataModule(BaseDataModule):
         min_side_px: 短边小于该像素的框丢掉。
         background_ratio: 相对正样本数的背景块比例，只用于训练集。
         background_iou: 背景块与禁区的重叠达到该值则重抽。
+        cache_labels: 为 True 时读写分类样本表 cache。
+        cache_dir: cache 目录。None 时使用默认目录。
 
     Note:
         stage 为 None 时，fit 和 validate 都会建验证集，后一次覆盖前一次。
         单独 predict、训练集尚未建立时，预测图上的名字是数字 id。
         训练模块在每个 epoch 开始取 batch 之前调用训练集的 refresh_sample_path_table。
         整图框外扩后会被图像边界裁回整张图。
+        cache_labels 为 True 时，分类数据集把筛完的正样本表写入 cache。
     """
 
     def __init__(
@@ -56,6 +59,8 @@ class ImageClassifierDataModule(BaseDataModule):
         min_side_px: float = 16.0,
         background_ratio: float = 0.0,
         background_iou: float = 0.3,
+        cache_labels: bool = True,
+        cache_dir=None,
         **kwargs,
     ) -> None:
         """记下列映射、类别分组和裁剪参数。
@@ -71,6 +76,8 @@ class ImageClassifierDataModule(BaseDataModule):
             min_side_px: 短边小于该像素的框丢掉。整图要保留全部图片时写 0。
             background_ratio: 相对正样本数的背景块比例，只用于训练集。
             background_iou: 背景块与禁区的重叠达到该值则重抽。重叠含 IoU 和互相覆盖的比例。
+            cache_labels: 为 True 时读写分类样本表 cache。False 时每次现场建表。
+            cache_dir: cache 目录。None 时使用默认目录。
             **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch 和 worker。
         """
         super().__init__(**kwargs)
@@ -83,6 +90,8 @@ class ImageClassifierDataModule(BaseDataModule):
         self.min_side_px = float(min_side_px)
         self.background_ratio = float(background_ratio)
         self.background_iou = float(background_iou)
+        self.cache_labels = bool(cache_labels)
+        self.cache_dir = cache_dir
 
     def setup(self, stage: str | None = None) -> None:
         """按 stage 建分类数据集。stage 为空时四个阶段都建。
@@ -162,6 +171,8 @@ class ImageClassifierDataModule(BaseDataModule):
             background_ratio=self.background_ratio if for_train else 0.0,
             background_iou=self.background_iou,
             map_class_id_to_class_name=map_class_id_to_class_name,
+            cache_labels=self.cache_labels,
+            cache_dir=self.cache_dir,
         )
 
     def _class_names_for_predict(self) -> Optional[dict[int, str]]:

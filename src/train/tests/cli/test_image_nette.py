@@ -82,7 +82,7 @@ def _default_pruned_pth_next_to_ckpt(ckpt_str: str) -> Path:
     """与 ``CONFIG`` 中 ``tp_pruner_cfg.pruning_ratio`` + :meth:`BasePruner.default_output_path_for_ratio` 一致。"""
     with (REPO_ROOT / CONFIG).open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    tp_cfg = cfg["model"]["init_args"]["model"]["pruner"]["init_args"]["tp_pruner_cfg"]
+    tp_cfg = cfg["model"]["init_args"]["model_cfg"]["pruner"]["init_args"]["tp_pruner_cfg"]
     tp_init = tp_cfg.get("init_args", tp_cfg)
     ratio = float(tp_init["pruning_ratio"])
     return BasePruner.default_output_path_for_ratio(ckpt_str, ratio)

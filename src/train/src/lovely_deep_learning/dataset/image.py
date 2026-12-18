@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 
 from ..utils.image import tensor_to_bgr
@@ -47,6 +48,7 @@ class ImageDataset(BaseDataset):
         transform: Callable | None = None,
         norm_mean: Sequence[float] | None = None,
         norm_std: Sequence[float] | None = None,
+        sample_path_table: pd.DataFrame | None = None,
     ) -> None:
         """读入 CSV，并保存可视化反归一化参数。
 
@@ -56,12 +58,18 @@ class ImageDataset(BaseDataset):
             transform: 样本变换。本类只保存，由子类在 __getitem__ 中调用。
             norm_mean: 可视化反归一化用的均值。None 表示不按均值方差还原。
             norm_std: 与 norm_mean 对应的方差。None 表示跳过均值方差反归一化。
+            sample_path_table: 已经建好的样本表。传入时不再读 CSV。None 表示现场读表。
 
         Raises:
             ValueError: csv_paths 为空、表头重复，或 key_map 指向不存在的列。
             FileNotFoundError: CSV 路径不是已存在的文件。
         """
-        super().__init__(csv_paths=csv_paths, key_map=key_map, transform=transform)
+        super().__init__(
+            csv_paths=csv_paths,
+            key_map=key_map,
+            transform=transform,
+            sample_path_table=sample_path_table,
+        )
         self.norm_mean = None if norm_mean is None else list(norm_mean)
         self.norm_std = None if norm_std is None else list(norm_std)
 
