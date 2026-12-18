@@ -5,7 +5,7 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   图像分类的验证可视化、增强落盘、测试评估和预测落盘。
+@Desc    :   图像分类的样本分布、验证可视化、增强落盘、测试评估和预测落盘。
 """
 
 from __future__ import annotations
@@ -29,6 +29,15 @@ from .common import (
     skip_rank_or_sanity,
 )
 from ..dataset.image_classifier import ImageClassifierDataset
+from ..utils.box_crop_distribution import (
+    MAX_CHART_CLASSES,
+    class_distribution_frame,
+    format_distribution_report,
+    geometry_summary_frame,
+    render_class_distribution_chart,
+    split_summary_frame,
+    summarize_kept_dataset,
+)
 from ..utils.classification import (
     class_names_for_ids,
     classification_tables,
@@ -60,6 +69,12 @@ logger = logging.getLogger(__name__)
 
 _CLASS_PRED_COLUMNS = ("pred_class_id", "pred_class_name", "pred_confidence")
 _CLASS_PRED_SAVE_COLUMNS = (*_CLASS_PRED_COLUMNS, "save_path")
+_SPLIT_DATASETS = {
+    "train": "train_dataset",
+    "val": "val_dataset",
+    "test": "test_dataset",
+    "predict": "pred_dataset",
+}
 
 
 def _loader_dataset(loader):
@@ -69,6 +84,171 @@ def _loader_dataset(loader):
     if isinstance(loader, (list, tuple)):
         loader = loader[0] if loader else None
     return getattr(loader, "dataset", None)
+
+
+def _command_is_fit(trainer) -> bool:
+    """根据 ``state.fn`` 判断这次入口是不是 ``fit``。"""
+    state = getattr(trainer, "state", None)
+    fn = getattr(state, "fn", None)
+    if fn is None:
+        return False
+    return getattr(fn, "value", fn) == "fit"
+
+
+class SaveImageClassifierDistributionCallback(SaveDirCallback):
+    """把筛完后的分类样本分布写到本次日志目录。
+
+    统计已经建好的样本表，不再重跑过滤。``fit`` 写训练集和验证集；
+    单独的 ``validate``、``test``、``predict`` 写对应划分。``fit`` 里每个
+    epoch 的验证会进 ``on_validation_start``，此时跳过。背景行每个 epoch
+    会重抽位置，但类别人数不变，所以只在开始时统计一次。不进 TensorBoard。
+
+    Methods:
+        on_fit_start: 训练开始时写训练集和验证集分布。
+        on_validation_start: 单独验证开始时写验证集分布。
+        on_test_start: 测试开始时写测试集分布。
+        on_predict_start: 预测开始时写预测集规模和框几何。
+
+    Note:
+        ``save_dir`` 为空时用 ``trainer.log_dir``。文件是
+        ``split_summary.csv``、``class_distribution.csv``、``box_geometry.csv``、
+        ``class_distribution.png`` 和 ``data_distribution.txt``。
+        类别超过 30 时跳过柱状图。预测集没有类别列时不写类别表。
+        只在 rank 0 写盘。失败时记下日志，不中断训练。
+    """
+
+    def __init__(self, save_dir: str | None = None) -> None:
+        """记下输出目录。
+
+        Args:
+            save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
+        """
+        super().__init__(save_dir)
+
+    def on_fit_start(self, trainer, pl_module) -> None:
+        """训练开始时写训练集和验证集分布。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+        """
+        self._write(trainer, ("train", "val"))
+
+    def on_validation_start(self, trainer, pl_module) -> None:
+        """单独验证开始时写验证集分布。``fit`` 里的验证跳过。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+        """
+        if _command_is_fit(trainer):
+            return
+        self._write(trainer, ("val",))
+
+    def on_test_start(self, trainer, pl_module) -> None:
+        """测试开始时写测试集分布。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+        """
+        self._write(trainer, ("test",))
+
+    def on_predict_start(self, trainer, pl_module) -> None:
+        """预测开始时写预测集规模和框几何。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+        """
+        self._write(trainer, ("predict",))
+
+    def _write(self, trainer, splits: tuple[str, ...]) -> None:
+        """在 rank 0 上汇总指定划分并落盘。"""
+        if not is_rank_zero(trainer):
+            return
+        root = self._root(trainer)
+        if root is None:
+            logger.warning("样本分布跳过，没有输出目录")
+            return
+        try:
+            records = self._collect_records(trainer, splits)
+            if not records:
+                logger.warning("样本分布跳过，没有可用数据集")
+                return
+            self._write_outputs(root, records)
+        except Exception as exc:
+            logger.warning("样本分布落盘失败，%s", exc)
+
+    def _collect_records(self, trainer, splits: tuple[str, ...]) -> list[dict[str, Any]]:
+        """取出已经建好的划分数据集并汇总。"""
+        datamodule = getattr(trainer, "datamodule", None)
+        if datamodule is None:
+            return []
+        records: list[dict[str, Any]] = []
+        for split in splits:
+            dataset = getattr(datamodule, _SPLIT_DATASETS[split], None)
+            if dataset is None or getattr(dataset, "sample_path_table", None) is None:
+                continue
+            records.append(summarize_kept_dataset(dataset, split))
+        return records
+
+    def _write_outputs(self, root: Path, records: list[dict[str, Any]]) -> None:
+        """写出总览、类别表、几何表、柱状图和文本报告。一份失败不影响其余。"""
+        report = format_distribution_report({"splits": records})
+        self._write_csv(
+            root / "split_summary.csv",
+            split_summary_frame(records),
+            "划分总览已保存到: %s",
+        )
+        class_frame = class_distribution_frame(records)
+        if not class_frame.empty:
+            self._write_csv(
+                root / "class_distribution.csv",
+                class_frame,
+                "类别分布已保存到: %s",
+            )
+            self._write_chart(root, class_frame)
+        self._write_csv(
+            root / "box_geometry.csv",
+            geometry_summary_frame(records),
+            "框几何已保存到: %s",
+        )
+        self._write_report(root / "data_distribution.txt", report)
+
+    def _write_csv(self, path: Path, frame, message: str) -> None:
+        """写一张 CSV。失败时记下日志。"""
+        try:
+            frame.to_csv(path, index=False)
+            logger.info(message, path)
+        except Exception as exc:
+            logger.warning("分布表写入失败 %s，%s", path, exc)
+
+    def _write_chart(self, root: Path, frame) -> None:
+        """类别不多时写占比柱状图。"""
+        if len(frame) > MAX_CHART_CLASSES:
+            logger.info("类别数 %s 超过 %s，跳过分布柱状图", len(frame), MAX_CHART_CLASSES)
+            return
+        try:
+            chart = render_class_distribution_chart(frame)
+            if chart is None:
+                return
+            png_path = root / "class_distribution.png"
+            if not cv2.imwrite(str(png_path), cv2.cvtColor(chart, cv2.COLOR_RGB2BGR)):
+                logger.warning("分布柱状图写入失败: %s", png_path)
+                return
+            logger.info("类别分布图已保存到: %s", png_path)
+        except Exception as exc:
+            logger.warning("分布柱状图落盘失败，%s", exc)
+
+    def _write_report(self, path: Path, report: str) -> None:
+        """写文本报告并打到日志。"""
+        try:
+            path.write_text(report + "\n", encoding="utf-8")
+            logger.info("样本分布已保存到: %s", path)
+            logger.info("\n%s", report)
+        except Exception as exc:
+            logger.warning("分布报告写入失败 %s，%s", path, exc)
 
 
 class LogImageClassifierValVisualizationCallback(pl.Callback):

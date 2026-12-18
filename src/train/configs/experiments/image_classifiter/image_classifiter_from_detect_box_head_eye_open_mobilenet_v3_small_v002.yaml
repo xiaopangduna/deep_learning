@@ -6,6 +6,7 @@ trainer:
   accelerator: auto
   accumulate_grad_batches: 8
   callbacks:
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierDistributionCallback
     - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierValVisualizationCallback
       init_args:
         max_images: 9
