@@ -91,15 +91,12 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
         self.val_batch_idx: int | None = None
 
     def on_validation_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
-        """为本 epoch 的验证抽取一个 batch。sanity check 不抽。
+        """为本 epoch 的验证抽取一个 batch。
 
         Args:
             trainer: 当前训练器。
             pl_module: 当前模块。本回调不读取它。
         """
-        if getattr(trainer, "sanity_checking", False):
-            self.val_batch_idx = None
-            return
         count = finite_batch_count(getattr(trainer, "num_val_batches", None))
         self.val_batch_idx = None if count is None else self._rng.randrange(count)
 
