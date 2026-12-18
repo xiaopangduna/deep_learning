@@ -5,12 +5,14 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   图像分类的训练可视化、测试评估和预测落盘。
+@Desc    :   图像分类的验证可视化、增强落盘、测试评估和预测落盘。
 """
 
 from __future__ import annotations
 
 import logging
+import random
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +27,6 @@ from .common import (
     SaveDirCallback,
     add_image_to_loggers,
     is_rank_zero,
-    iter_log_experiments,
     skip_rank_or_sanity,
 )
 from .sample_batch import TrainValSamplePicker
@@ -44,16 +45,15 @@ logger = logging.getLogger(__name__)
 _CLASS_PRED_COLUMNS = ("pred_class_id", "pred_class_name", "pred_confidence")
 
 
-class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
-    """把训练和验证的分类样本写入 TensorBoard。
+class LogImageClassifierValVisualizationCallback(pl.Callback):
+    """把验证集分类样本写入 TensorBoard。
 
-    每个 epoch 抽一个 batch，再抽 ``max_images`` 张。只有全局 rank 0 写入。
+    每个 epoch 抽一个验证 batch，再抽 ``max_images`` 张。只有全局 rank 0 写入。
     sanity check 不记录。没有支持 ``add_image`` 的 logger 时跳过。
+    训练增强图不在这里记录。
 
     Methods:
-        on_train_epoch_start: 为本 epoch 的训练抽取一个 batch。
         on_validation_epoch_start: 为本 epoch 的验证抽取一个 batch。
-        on_train_batch_end: 抽中的训练 batch 写入 TensorBoard。
         on_validation_batch_end: 抽中的验证 batch 写入 TensorBoard。
 
     Attributes:
@@ -61,9 +61,9 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         nrow: 网格每行的张数。
 
     Note:
-        依赖 step 返回的 ``metric_preds`` 和 ``net_out``，以及 collate 后的
-        ``net_in: tuple[dict]``。TensorBoard tag 是
-        ``train/sample_classifications`` 和 ``val/sample_classifications``。
+        依赖 validation step 返回的 ``metric_preds`` 和 ``net_out``，以及
+        collate 后的 ``net_in: tuple[dict]``。TensorBoard tag 是
+        ``val/sample_classifications``。
     """
 
     def __init__(
@@ -78,20 +78,19 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
             max_images: 每个 batch 最多画的张数。
             nrow: 网格每行的张数。
             seed: 抽样种子。
+
+        Raises:
+            ValueError: ``max_images`` 不是正数。
+            ValueError: ``nrow`` 不是正数。
         """
         super().__init__()
+        if max_images <= 0:
+            raise ValueError(f"max_images 须为正数，收到 {max_images}")
+        if nrow <= 0:
+            raise ValueError(f"nrow 须为正数，收到 {nrow}")
         self.max_images = int(max_images)
         self.nrow = int(nrow)
         self._samples = TrainValSamplePicker(seed)
-
-    def on_train_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
-        """为本 epoch 的训练抽取一个 batch。
-
-        Args:
-            trainer: 当前训练器。
-            pl_module: 当前模块。本回调不读取它。
-        """
-        self._samples.choose_train_batch(getattr(trainer, "num_training_batches", None))
 
     def on_validation_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
         """为本 epoch 的验证抽取一个 batch。sanity check 不抽。
@@ -104,37 +103,6 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
             self._samples.val_batch_idx = None
             return
         self._samples.choose_val_batch(getattr(trainer, "num_val_batches", None))
-
-    def on_train_batch_end(
-        self,
-        trainer: pl.Trainer,
-        pl_module: pl.LightningModule,
-        outputs: Any,
-        batch: Any,
-        batch_idx: int,
-        dataloader_idx: int = 0,
-    ) -> None:
-        """抽中的训练 batch 写入 TensorBoard。
-
-        Args:
-            trainer: 当前训练器。
-            pl_module: 当前模块。
-            outputs: 本 batch 的 step 输出。
-            batch: 本 batch 的数据。
-            batch_idx: 本 batch 在 epoch 里的下标。
-            dataloader_idx: 当前 dataloader 的下标。本回调不读取它。
-        """
-        self._try_log_batch(
-            trainer,
-            pl_module,
-            outputs,
-            batch,
-            batch_idx,
-            "train_dataset",
-            "train/sample_classifications",
-            "train",
-            self._samples.train_batch_idx,
-        )
 
     def on_validation_batch_end(
         self,
@@ -157,17 +125,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         """
         if dataloader_idx != 0:
             return
-        self._try_log_batch(
-            trainer,
-            pl_module,
-            outputs,
-            batch,
-            batch_idx,
-            "val_dataset",
-            "val/sample_classifications",
-            "val",
-            self._samples.val_batch_idx,
-        )
+        self._try_log_batch(trainer, pl_module, outputs, batch, batch_idx)
 
     def _try_log_batch(
         self,
@@ -176,12 +134,9 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         outputs: Any,
         batch: Any,
         batch_idx: int,
-        dataset_name: str,
-        tb_tag: str,
-        phase_label: str,
-        chosen_batch_idx: int | None,
     ) -> None:
-        """rank 0 且为本 epoch 抽中的批次时，把分类样本写入 TensorBoard。"""
+        """rank 0 且为本 epoch 抽中的验证批次时，把分类样本写入 TensorBoard。"""
+        chosen_batch_idx = self._samples.val_batch_idx
         if skip_rank_or_sanity(trainer):
             return
         if chosen_batch_idx is None or batch_idx != chosen_batch_idx:
@@ -191,17 +146,16 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         datamodule = trainer.datamodule
         if datamodule is None:
             return
-        dataset = getattr(datamodule, dataset_name, None)
+        dataset = getattr(datamodule, "val_dataset", None)
         if dataset is None:
             return
         try:
             self._log_sample_classifications_tensorboard(
-                trainer, pl_module, batch, outputs, dataset, tb_tag
+                trainer, pl_module, batch, outputs, dataset
             )
         except Exception as exc:
             logger.warning(
-                "failed to log %s classification visualization at step %s, %s",
-                phase_label,
+                "failed to log val classification visualization at step %s, %s",
                 pl_module.global_step,
                 exc,
             )
@@ -213,20 +167,18 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         batch: Any,
         outputs: dict[str, Any],
         dataset: ImageClassifierDataset,
-        tb_tag: str,
     ) -> None:
-        """绘制抽中的分类样本，并写入 TensorBoard。"""
+        """绘制抽中的验证样本，并写入 TensorBoard。"""
         metric_preds = outputs.get("metric_preds")
         net_out = outputs.get("net_out")
         if metric_preds is None or net_out is None:
-            return
-        if not any(True for _ in iter_log_experiments(trainer, pl_module)):
             return
 
         net_in, _ = batch
         pred_ids = metric_preds["pred_ids"]
         pred_conf = metric_preds["pred_conf"]
-        indices = self._samples.image_indices(len(net_in), self.max_images)
+        count = min(len(net_in), len(pred_ids), len(net_out["class_id"]))
+        indices = self._samples.image_indices(count, self.max_images)
         if not indices:
             return
 
@@ -247,9 +199,118 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         add_image_to_loggers(
             trainer,
             pl_module,
-            tb_tag,
+            "val/sample_classifications",
             make_grid(panels, nrow=self.nrow),
         )
+
+
+class SaveImageClassifierAugmentDumpCallback(SaveDirCallback):
+    """在 ``fit`` 开始时保存训练集增强图和标签。
+
+    固定抽若干训练样本，每张按 ``transform_train`` 重复增强多次。
+    只写图和真值，不跑模型。写完后恢复随机状态，避免改变后续训练增强。
+    ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``。
+
+    Methods:
+        on_fit_start: 保存增强图和 ``augment_labels.csv``。
+
+    Attributes:
+        max_samples: 最多抽取的训练样本数。
+        repeats: 每个样本重复增强的次数。
+
+    Note:
+        输出目录是 ``save_dir/augment``。文件名带样本下标和重复序号。
+    """
+
+    def __init__(
+        self,
+        save_dir: str | None = None,
+        max_samples: int = 8,
+        repeats: int = 8,
+        seed: int = 0,
+    ) -> None:
+        """记下输出目录、抽样数量、重复次数和种子。
+
+        Args:
+            save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
+            max_samples: 最多抽取的训练样本数。
+            repeats: 每个样本重复增强的次数。
+            seed: 抽样和增强的种子。
+
+        Raises:
+            ValueError: ``max_samples`` 不是正数。
+            ValueError: ``repeats`` 不是正数。
+        """
+        super().__init__(save_dir)
+        if max_samples <= 0:
+            raise ValueError(f"max_samples 须为正数，收到 {max_samples}")
+        if repeats <= 0:
+            raise ValueError(f"repeats 须为正数，收到 {repeats}")
+        self.max_samples = int(max_samples)
+        self.repeats = int(repeats)
+        self._seed = int(seed)
+
+    def on_fit_start(self, trainer, pl_module) -> None:
+        """保存增强图和标签。
+
+        Args:
+            trainer: 当前训练器。
+            pl_module: 当前模块。本回调不读取它。
+        """
+        if not is_rank_zero(trainer):
+            return
+        dataset = getattr(getattr(trainer, "datamodule", None), "train_dataset", None)
+        directory = self._prepare_subdir(trainer, "augment")
+        if dataset is None or len(dataset) == 0:
+            logger.warning("训练集不可用，跳过增强落盘")
+            return
+        if directory is None:
+            logger.warning("输出目录不可用，跳过增强落盘")
+            return
+        try:
+            rows = self._dump_dataset(dataset, directory)
+        except Exception as exc:
+            logger.warning("增强落盘失败，%s", exc)
+            return
+        _write_rows_csv(directory / "augment_labels.csv", rows, "增强样本已保存到: %s")
+
+    def _dump_dataset(self, dataset, directory: Path) -> list[dict[str, Any]]:
+        """抽出训练样本并重复增强，返回标签行。"""
+        indices = _sample_indices(len(dataset), self.max_samples, self._seed)
+        rows: list[dict[str, Any]] = []
+        with _preserve_rng():
+            _seed_rng(self._seed)
+            for sample_index in indices:
+                rows.extend(self._dump_sample(dataset, directory, sample_index))
+        return rows
+
+    def _dump_sample(self, dataset, directory: Path, sample_index: int) -> list[dict[str, Any]]:
+        """把一个训练样本重复增强并落盘。"""
+        rows: list[dict[str, Any]] = []
+        for repeat in range(self.repeats):
+            net_in, net_out = dataset[sample_index]
+            class_id = net_out.get("class_id")
+            class_name = net_out.get("class_name")
+            img_np = _draw_classification_sample(
+                dataset,
+                net_in,
+                class_name=class_name,
+                class_id=class_id,
+            )
+            stem = f"{sample_index:04d}_r{repeat:02d}_{Path(net_in['img_path']).stem}"
+            save_path = unique_jpg_path(directory, stem)
+            cv2.imwrite(str(save_path), img_np)
+            rows.append(
+                {
+                    "sample_index": sample_index,
+                    "repeat": repeat,
+                    "img_path": str(net_in["img_path"]),
+                    "class_id": class_id,
+                    "class_name": class_name,
+                    "save_path": str(save_path),
+                }
+            )
+        return rows
 
 
 def error_pair_dirname(class_name: str, class_name_pred: str) -> str:
@@ -538,6 +599,40 @@ def _write_rows_csv(path: Path, rows: list[dict[str, Any]], message: str) -> Non
     """把结果行写成 CSV，并记下保存路径。"""
     pd.DataFrame(rows).to_csv(path, index=False)
     logger.info(message, path)
+
+
+def _sample_indices(count: int, max_samples: int, seed: int) -> list[int]:
+    """用独立随机源从训练集里无放回抽取样本下标。"""
+    take = min(int(max_samples), int(count))
+    if take <= 0:
+        return []
+    return random.Random(int(seed)).sample(range(int(count)), take)
+
+
+def _seed_rng(seed: int) -> None:
+    """把增强落盘用到的随机源设成同一个种子。"""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+@contextmanager
+def _preserve_rng():
+    """保存并在结束后恢复 Python、NumPy 和 Torch 的随机状态。"""
+    py_state = random.getstate()
+    np_state = np.random.get_state()
+    torch_state = torch.get_rng_state()
+    cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    try:
+        yield
+    finally:
+        random.setstate(py_state)
+        np.random.set_state(np_state)
+        torch.set_rng_state(torch_state)
+        if cuda_states is not None:
+            torch.cuda.set_rng_state_all(cuda_states)
 
 
 class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):

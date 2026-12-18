@@ -1,7 +1,12 @@
-    - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierTrainValVisualizationCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierValVisualizationCallback
       init_args:
         max_images: 9
         nrow: 3
+        seed: 0
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierAugmentDumpCallback
+      init_args:
+        max_samples: 8
+        repeats: 8
         seed: 0
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestEvaluationCallback
       init_args:
