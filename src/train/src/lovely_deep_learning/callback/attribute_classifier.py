@@ -10,8 +10,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import logging
 from pathlib import Path
 from typing import Any
@@ -23,10 +21,22 @@ import pandas as pd
 import torch
 from torchvision.utils import make_grid
 
+from .common import (
+    SaveDirCallback,
+    add_image_to_loggers,
+    is_rank_zero,
+    skip_rank_or_sanity,
+)
 from .sample_batch import TrainValSamplePicker
 from ..dataset.base import BaseDataset
 from ..utils.batch import model_float_images, stack_batch_images
+from ..utils.detection_csv import (
+    score_map_by_detection_id,
+    write_expanded_csvs_by_detection_id,
+)
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8
+from ..utils.io import format_optional_float, path_component, unique_jpg_path
+from ..utils.plot import ensure_agg_backend, rgb_from_matplotlib_figure
 
 
 logger = logging.getLogger(__name__)
@@ -213,10 +223,7 @@ def render_attribute_rate_chart(
     Returns:
         RGB uint8 图。没有正例或预测的位置留空。
     """
-    import matplotlib
-
-    if matplotlib.get_backend().lower() != "agg":
-        matplotlib.use("Agg", force=True)
+    ensure_agg_backend()
     import matplotlib.pyplot as plt
 
     labels = [attribute_display_name(name) for name in names]
@@ -238,7 +245,7 @@ def render_attribute_rate_chart(
     axis.invert_yaxis()
     axis.legend(loc="lower right", fontsize=8)
     fig.tight_layout()
-    return _rgb_from_matplotlib_figure(fig)
+    return rgb_from_matplotlib_figure(fig)
 
 
 # 分析表里的比率都在验证集选出的阈值上计算。AP 与阈值无关。
@@ -496,20 +503,6 @@ class AttributeCount:
         return roc_auc, pr_auc
 
 
-def _rgb_from_matplotlib_figure(fig) -> np.ndarray:
-    """把 matplotlib 图收成 RGB uint8，并关闭这张图。"""
-    import matplotlib.pyplot as plt
-
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", dpi=120)
-    plt.close(fig)
-    encoded = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
-    bgr = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
-    if bgr is None:
-        raise RuntimeError("统计图编码失败")
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-
-
 def attribute_distribution_frame(
     split_csv_paths: dict[str, list[str] | tuple[str, ...]],
     attribute_columns: list[str] | None = None,
@@ -588,10 +581,7 @@ def render_attribute_distribution_chart(frame: pd.DataFrame) -> np.ndarray:
     Returns:
         RGB uint8 图。
     """
-    import matplotlib
-
-    if matplotlib.get_backend().lower() != "agg":
-        matplotlib.use("Agg", force=True)
+    ensure_agg_backend()
     import matplotlib.pyplot as plt
 
     labels = [str(name) for name in frame["attribute"]]
@@ -608,7 +598,7 @@ def render_attribute_distribution_chart(frame: pd.DataFrame) -> np.ndarray:
     axis.invert_yaxis()
     axis.legend(loc="lower right", fontsize=8)
     fig.tight_layout()
-    return _rgb_from_matplotlib_figure(fig)
+    return rgb_from_matplotlib_figure(fig)
 
 
 def _split_positive_counts(csv_paths, columns: list[str]) -> tuple[int, ...]:
@@ -700,7 +690,7 @@ class SaveAttributeDistributionCallback(pl.Callback):
 
     def _write(self, trainer, pl_module) -> None:
         """在 rank 0 上把属性分布 CSV 和柱状图写到输出目录。"""
-        if not _is_rank_zero(trainer):
+        if not is_rank_zero(trainer):
             return
         datamodule = getattr(trainer, "datamodule", None)
         if datamodule is None or not hasattr(datamodule, "train_csv_paths"):
@@ -869,7 +859,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
         if (
             chosen_batch_idx is None
             or batch_idx != chosen_batch_idx
-            or _skip_rank_or_sanity(trainer)
+            or skip_rank_or_sanity(trainer)
             or not isinstance(outputs, dict)
         ):
             return
@@ -890,7 +880,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
                 panels.append(render_attribute_panel(face, rows, with_target=True))
             if not panels:
                 return
-            _add_image(trainer, pl_module, tag, _panel_grid(panels, self.nrow))
+            add_image_to_loggers(trainer, pl_module, tag, _panel_grid(panels, self.nrow))
         except Exception as exc:
             logger.warning(
                 f"failed to log {phase} attribute visualization at step "
@@ -898,38 +888,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             )
 
 
-class _AttributeDiskCallback(pl.Callback):
-    """把图和表写到 ``save_dir``。省略时用 ``trainer.log_dir``。不进 TensorBoard。"""
-
-    def __init__(self, save_dir: str | None = None) -> None:
-        """记下配置的输出目录。
-
-        Args:
-            save_dir: 写入根目录。为 ``None`` 时稍后用本次运行的日志目录。
-        """
-        super().__init__()
-        self._configured_save_dir = Path(save_dir) if save_dir else None
-        self._root_ready = False
-        self._root_path: Path | None = None
-
-    def _root(self, trainer) -> Path | None:
-        """解析并创建输出根目录，找不到目录时返回空。"""
-        if self._root_ready:
-            return self._root_path
-        root = self._configured_save_dir
-        if root is None:
-            root = getattr(trainer, "log_dir", None)
-            if not root:
-                trainer_logger = getattr(trainer, "logger", None)
-                root = getattr(trainer_logger, "log_dir", None) if trainer_logger is not None else None
-        self._root_path = Path(root) if root else None
-        self._root_ready = True
-        if self._root_path is not None:
-            self._root_path.mkdir(parents=True, exist_ok=True)
-        return self._root_path
-
-
-class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
+class SaveAttributeClassifierTestEvaluationCallback(SaveDirCallback):
     """测试时写误报和漏报图、概率表、逐属性分析表和数据对照表。
 
     每个属性的误报、漏报各自最多 ``max_per_bucket`` 张，按 dataloader
@@ -995,7 +954,7 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
             batch_idx: 本 batch 在 epoch 里的下标。本回调不读取它。
             dataloader_idx: 当前 dataloader 的下标。只处理 0 号。
         """
-        if dataloader_idx != 0 or not _is_rank_zero(trainer) or not isinstance(outputs, dict):
+        if dataloader_idx != 0 or not is_rank_zero(trainer) or not isinstance(outputs, dict):
             return
         dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
         parsed = _parse_batch(dataset, batch, outputs)
@@ -1025,8 +984,8 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
             panel = render_attribute_panel(_face_bgr(dataset, net_in[index]), rows, with_target=True)
             stem = Path(image_path).stem
             for attr_index, kind in needed:
-                directory = root / "test" / _safe_name(display[attr_index]) / kind
-                cv2.imwrite(str(_jpg_path(directory, stem)), panel)
+                directory = root / "test" / path_component(display[attr_index], replace_space=True) / kind
+                cv2.imwrite(str(unique_jpg_path(directory, stem)), panel)
                 self._saved[(attr_index, kind)] = self._saved.get((attr_index, kind), 0) + 1
 
     def on_test_end(self, trainer, pl_module) -> None:
@@ -1036,7 +995,7 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
             trainer: 当前训练器。
             pl_module: 当前模块。本回调不读取它。
         """
-        if not _is_rank_zero(trainer):
+        if not is_rank_zero(trainer):
             return
         root = self._root(trainer)
         dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
@@ -1077,8 +1036,7 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
         self._score_rows: list[np.ndarray] = []
         self._counts = AttributeCount()
         self._saved: dict[tuple[int, str], int] = {}
-        self._root_ready = False
-        self._root_path = None
+        self._reset_root()
 
     def _open_error_buckets(self, pred_row: torch.Tensor, target_row: torch.Tensor) -> list[tuple[int, str]]:
         """返回这张图还需要落盘的误报和漏报属性。"""
@@ -1094,7 +1052,7 @@ class SaveAttributeClassifierTestEvaluationCallback(_AttributeDiskCallback):
         return needed
 
 
-class SaveAttributeClassifierPredictVisualizationCallback(_AttributeDiskCallback):
+class SaveAttributeClassifierPredictVisualizationCallback(SaveDirCallback):
     """预测时写图片和概率表。
 
     有标签时用绿、红、橙对照真值。没有标签时只画预测为 1 的属性。
@@ -1153,7 +1111,7 @@ class SaveAttributeClassifierPredictVisualizationCallback(_AttributeDiskCallback
             batch_idx: 本 batch 在 epoch 里的下标。本回调不读取它。
             dataloader_idx: 当前 dataloader 的下标。只处理 0 号。
         """
-        if dataloader_idx != 0 or not _is_rank_zero(trainer) or not isinstance(outputs, dict):
+        if dataloader_idx != 0 or not is_rank_zero(trainer) or not isinstance(outputs, dict):
             return
         dataset = _loader_dataset(getattr(trainer, "predict_dataloaders", None))
         parsed = _parse_batch(dataset, batch, outputs)
@@ -1176,7 +1134,7 @@ class SaveAttributeClassifierPredictVisualizationCallback(_AttributeDiskCallback
                 rows,
                 with_target=target_row is not None,
             )
-            cv2.imwrite(str(_jpg_path(root / "predict", Path(image_path).stem)), panel)
+            cv2.imwrite(str(unique_jpg_path(root / "predict", Path(image_path).stem)), panel)
             self._predict_saved += 1
 
     def on_predict_end(self, trainer, pl_module) -> None:
@@ -1186,7 +1144,7 @@ class SaveAttributeClassifierPredictVisualizationCallback(_AttributeDiskCallback
             trainer: 当前训练器。
             pl_module: 当前模块。本回调不读取它。
         """
-        if not _is_rank_zero(trainer):
+        if not is_rank_zero(trainer):
             return
         root = self._root(trainer)
         if root is None or not self._rows:
@@ -1199,8 +1157,7 @@ class SaveAttributeClassifierPredictVisualizationCallback(_AttributeDiskCallback
         """清空本轮预测累计，并允许重新解析输出目录。"""
         self._rows = []
         self._predict_saved = 0
-        self._root_ready = False
-        self._root_path = None
+        self._reset_root()
 
 
 def _parse_batch(dataset, batch, outputs):
@@ -1263,17 +1220,6 @@ def _result_row(path: str, names: list[str], probs, pred, target) -> dict[str, A
     return row
 
 
-def _format_optional_float(value: object) -> str:
-    """把有限数字收成文本，缺失或非有限时返回空字符串。"""
-    try:
-        number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return ""
-    if not np.isfinite(number):
-        return ""
-    return format(number, ".6f").rstrip("0").rstrip(".")
-
-
 def _write_expanded_prediction_csvs(
     root: Path,
     dataset,
@@ -1287,80 +1233,34 @@ def _write_expanded_prediction_csvs(
     if table is None or not csv_paths or not names:
         logger.warning(f"测试集没有原表，跳过预测表")
         return
-    if "detection_id" not in getattr(table, "columns", []):
-        logger.warning(f"测试表没有 detection_id，跳过预测表")
-        return
-    if len(table) != len(score_rows):
-        logger.warning(f"预测行数 {len(score_rows)} 与筛后框数 {len(table)} 不一致，跳过预测表")
-        return
     if any(len(row) != len(names) for row in score_rows):
         logger.warning(f"预测宽度与属性列不一致，跳过预测表")
+        return
+    scored = score_map_by_detection_id(table, score_rows, log_label="预测表")
+    if scored is None:
         return
     if thresholds is None or len(thresholds) != len(names):
         threshold_text = [""] * len(names)
     else:
-        threshold_text = [_format_optional_float(value) for value in thresholds]
-    scored: dict[str, np.ndarray] = {}
-    duplicated: set[str] = set()
-    for detection_id, scores in zip(table["detection_id"].astype(str), score_rows):
-        if detection_id in duplicated:
-            continue
-        if detection_id in scored:
-            logger.warning(f"detection_id 重复，该框不写概率: {detection_id}")
-            duplicated.add(detection_id)
-            del scored[detection_id]
-            continue
-        scored[detection_id] = scores
-    used_names: set[str] = set()
-    for csv_path in csv_paths:
-        _write_one_expanded_csv(root, csv_path, names, scored, threshold_text, used_names)
-
-
-def _write_one_expanded_csv(
-    root: Path,
-    csv_path: Path,
-    names: list[str],
-    scored: dict[str, np.ndarray],
-    threshold_text: list[str],
-    used_names: set[str],
-) -> None:
-    """写出一张扩列后的测试表副本，路径与原表相同时拒绝覆盖。"""
-    if not csv_path.is_file():
-        logger.warning(f"测试表不存在，跳过预测表: {csv_path}")
-        return
-    out_name = csv_path.name
-    if out_name in used_names:
-        out_name = f"{csv_path.parent.name}_{csv_path.name}"
-    used_names.add(out_name)
-    out_path = root / out_name
-    if out_path.resolve() == csv_path.resolve():
-        logger.warning(f"预测表与原表路径相同，拒绝覆盖: {csv_path}")
-        return
+        threshold_text = [format_optional_float(value) for value in thresholds]
     pred_columns = [f"pred_{name}" for name in names]
     threshold_columns = [f"threshold_{name}" for name in names]
-    with csv_path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        fieldnames = list(reader.fieldnames or [])
-        source_rows = list(reader)
-    if "detection_id" not in fieldnames:
-        logger.warning(f"测试表没有 detection_id，跳过预测表: {csv_path}")
-        return
-    collision = [name for name in pred_columns + threshold_columns if name in fieldnames]
-    if collision:
-        logger.warning(f"测试表已有预测列，跳过: {', '.join(collision)}")
-        return
-    for row in source_rows:
-        detection_id = (row.get("detection_id") or "").strip()
-        scores = scored.get(detection_id)
+
+    def fill_row(row: dict[str, str], scores: np.ndarray | None) -> None:
+        """把一张图的概率和阈值写进扩表行，没有预测时概率留空。"""
         for index, column in enumerate(pred_columns):
-            row[column] = "" if scores is None else _format_optional_float(scores[index])
+            row[column] = "" if scores is None else format_optional_float(scores[index])
         for index, column in enumerate(threshold_columns):
             row[column] = threshold_text[index]
-    with out_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=[*fieldnames, *pred_columns, *threshold_columns])
-        writer.writeheader()
-        writer.writerows(source_rows)
-    logger.info(f"预测表已保存到: {out_path}")
+
+    write_expanded_csvs_by_detection_id(
+        root,
+        csv_paths,
+        scored,
+        [*pred_columns, *threshold_columns],
+        fill_row,
+        log_label="预测表",
+    )
 
 
 def _divide(num, den) -> np.ndarray:
@@ -1625,10 +1525,7 @@ def render_detection_rank_chart(frame: pd.DataFrame) -> np.ndarray:
     Returns:
         RGB uint8 图。
     """
-    import matplotlib
-
-    if matplotlib.get_backend().lower() != "agg":
-        matplotlib.use("Agg", force=True)
+    ensure_agg_backend()
     import matplotlib.pyplot as plt
 
     columns = ["rank", "attribute", *_RANK_COLUMNS]
@@ -1666,7 +1563,7 @@ def render_detection_rank_chart(frame: pd.DataFrame) -> np.ndarray:
         shade = (float(value) - low) / span
         table[row_index, 2].set_facecolor((1.0 - 0.55 * shade, 0.93 - 0.25 * shade, 0.75 - 0.55 * shade))
     fig.tight_layout()
-    return _rgb_from_matplotlib_figure(fig)
+    return rgb_from_matplotlib_figure(fig)
 
 
 def _rank_cell(value, digits: int = 4) -> str:
@@ -1800,27 +1697,6 @@ def _panel_grid(panels: list[np.ndarray], nrow: int) -> np.ndarray:
     return (grid.clamp(0, 1) * 255).to(torch.uint8).permute(1, 2, 0).numpy()
 
 
-def _add_image(trainer, pl_module, tag: str, image_rgb: np.ndarray) -> None:
-    """把 RGB 图写入支持 ``add_image`` 的 logger。"""
-    tensor = torch.from_numpy(np.ascontiguousarray(image_rgb)).permute(2, 0, 1)
-    step = int(getattr(pl_module, "global_step", 0))
-    for experiment in _experiments(trainer, pl_module):
-        experiment.add_image(tag, tensor, global_step=step)
-
-
-def _experiments(trainer, pl_module, method: str = "add_image"):
-    """依次给出训练器上支持指定方法的 experiment。"""
-    loggers = list(getattr(trainer, "loggers", None) or [])
-    if not loggers:
-        trainer_logger = getattr(trainer, "logger", None) or getattr(pl_module, "logger", None)
-        if trainer_logger is not None:
-            loggers = [trainer_logger]
-    for trainer_logger in loggers:
-        experiment = getattr(trainer_logger, "experiment", None)
-        if experiment is not None and hasattr(experiment, method):
-            yield experiment
-
-
 def _loader_dataset(loader):
     """取出 dataloader 上的 dataset，列表时取第一个。"""
     if loader is None:
@@ -1828,16 +1704,6 @@ def _loader_dataset(loader):
     if isinstance(loader, (list, tuple)):
         loader = loader[0] if loader else None
     return getattr(loader, "dataset", None)
-
-
-def _is_rank_zero(trainer) -> bool:
-    """当前进程是全局 rank 0，训练器没有该属性时按 rank 0 处理。"""
-    return bool(getattr(trainer, "is_global_zero", True))
-
-
-def _skip_rank_or_sanity(trainer) -> bool:
-    """非 rank 0 或正在 sanity check 时跳过记录。"""
-    return (not _is_rank_zero(trainer)) or bool(getattr(trainer, "sanity_checking", False))
 
 
 def _as_binary_tensor(value: torch.Tensor) -> torch.Tensor:
@@ -1861,23 +1727,3 @@ def _as_numpy_binary(value) -> np.ndarray:
 def _swatch(image: np.ndarray, x: int, y: int, color: tuple[int, int, int]) -> None:
     """在属性栏上画一块 8 像素的纯色方块。"""
     cv2.rectangle(image, (x, y), (x + 8, y + 8), color, -1)
-
-
-def _safe_name(name: str) -> str:
-    """把属性名收成可以放进路径的一段。"""
-    text = str(name).strip() or "unknown"
-    return text.replace("/", "_").replace("\\", "_").replace(" ", "_")
-
-
-def _jpg_path(directory: Path, stem: str) -> Path:
-    """返回目录里尚未占用的 ``stem.jpg``。"""
-    directory.mkdir(parents=True, exist_ok=True)
-    candidate = directory / f"{stem}.jpg"
-    if not candidate.exists():
-        return candidate
-    index = 1
-    while True:
-        candidate = directory / f"{stem}_{index}.jpg"
-        if not candidate.exists():
-            return candidate
-        index += 1

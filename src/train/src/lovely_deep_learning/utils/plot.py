@@ -5,7 +5,7 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   BGR 图的拼接，以及检测框的绘制。
+@Desc    :   BGR 图的拼接、检测框绘制，以及 matplotlib 图转 RGB。
 """
 
 from __future__ import annotations
@@ -14,6 +14,40 @@ import cv2
 import numpy as np
 
 from .box import greedy_match_pred_gt_iou
+
+
+def ensure_agg_backend() -> None:
+    """把 matplotlib 切到不弹窗的 Agg 后端。"""
+    import matplotlib
+
+    if matplotlib.get_backend().lower() != "agg":
+        matplotlib.use("Agg", force=True)
+
+
+def rgb_from_matplotlib_figure(fig) -> np.ndarray:
+    """把 matplotlib 图收成 RGB uint8，并关闭这张图。
+
+    Args:
+        fig: 已经画好的 matplotlib 图。
+
+    Returns:
+        HWC 排列的 RGB uint8 图。
+
+    Raises:
+        RuntimeError: PNG 编码后再解码失败。
+    """
+    import io
+
+    import matplotlib.pyplot as plt
+
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=120)
+    plt.close(fig)
+    encoded = np.frombuffer(buffer.getvalue(), dtype=np.uint8)
+    bgr = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    if bgr is None:
+        raise RuntimeError("统计图编码失败")
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
 def hstack_bgr_left_right_resize_right_to_match_left_with_gray_separator(

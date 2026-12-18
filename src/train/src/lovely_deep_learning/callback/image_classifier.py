@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import csv
 import logging
 from pathlib import Path
 from typing import Any
@@ -22,9 +21,22 @@ import pandas as pd
 import torch
 from torchvision.utils import make_grid
 
+from .common import (
+    SaveDirCallback,
+    add_image_to_loggers,
+    is_rank_zero,
+    iter_log_experiments,
+    skip_rank_or_sanity,
+)
 from .sample_batch import TrainValSamplePicker
 from ..dataset.image_classifier import ImageClassifierDataset
+from ..utils.detection_csv import (
+    score_map_by_detection_id,
+    write_expanded_csvs_by_detection_id,
+)
 from ..utils.image import convert_img_from_numpy_to_tensor_uint8
+from ..utils.io import format_optional_float, path_component, unique_jpg_path
+from ..utils.plot import ensure_agg_backend, rgb_from_matplotlib_figure
 
 
 logger = logging.getLogger(__name__)
@@ -170,9 +182,9 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         chosen_batch_idx: int | None,
     ) -> None:
         """rank 0 且为本 epoch 抽中的批次时，把分类样本写入 TensorBoard。"""
-        if getattr(trainer, "sanity_checking", False):
+        if skip_rank_or_sanity(trainer):
             return
-        if not trainer.is_global_zero or chosen_batch_idx is None or batch_idx != chosen_batch_idx:
+        if chosen_batch_idx is None or batch_idx != chosen_batch_idx:
             return
         if outputs is None or not isinstance(outputs, dict):
             return
@@ -184,7 +196,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
             return
         try:
             self._log_sample_classifications_tensorboard(
-                pl_module, batch, outputs, dataset, tb_tag
+                trainer, pl_module, batch, outputs, dataset, tb_tag
             )
         except Exception as exc:
             logger.warning(
@@ -196,6 +208,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
 
     def _log_sample_classifications_tensorboard(
         self,
+        trainer: pl.Trainer,
         pl_module: pl.LightningModule,
         batch: Any,
         outputs: dict[str, Any],
@@ -207,13 +220,7 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
         net_out = outputs.get("net_out")
         if metric_preds is None or net_out is None:
             return
-        if getattr(pl_module, "logger", None) is None:
-            return
-        try:
-            experiment = pl_module.logger.experiment
-        except Exception:
-            return
-        if not hasattr(experiment, "add_image"):
+        if not any(True for _ in iter_log_experiments(trainer, pl_module)):
             return
 
         net_in, _ = batch
@@ -225,35 +232,24 @@ class LogImageClassifierTrainValVisualizationCallback(pl.Callback):
 
         panels: list[torch.Tensor] = []
         for index in indices:
-            class_name = net_out["class_name"][index]
-            class_id = net_out["class_id"][index]
-            class_id_pred = pred_ids[index].item()
-            class_name_pred = dataset.class_name_for_id(class_id_pred)
-            confidence_pred = pred_conf[index].item()
-            img_np = dataset.convert_img_from_tensor_to_numpy(
-                net_in[index]["img_tv_transformed"]
-            )
-            img_np = dataset.draw_target_and_predict_label_on_numpy(
-                img_np,
-                class_name=class_name,
-                class_id=class_id,
-                class_name_pred=class_name_pred,
+            class_id_pred = int(pred_ids[index].item())
+            img_np = _draw_classification_sample(
+                dataset,
+                net_in[index],
+                class_name=net_out["class_name"][index],
+                class_id=net_out["class_id"][index],
+                class_name_pred=dataset.class_name_for_id(class_id_pred),
                 class_id_pred=class_id_pred,
-                class_id_conf=confidence_pred,
+                class_id_conf=pred_conf[index].item(),
             )
             panels.append(convert_img_from_numpy_to_tensor_uint8(img_np))
 
-        experiment.add_image(
+        add_image_to_loggers(
+            trainer,
+            pl_module,
             tb_tag,
             make_grid(panels, nrow=self.nrow),
-            global_step=pl_module.global_step,
         )
-
-
-def _path_component(name: str) -> str:
-    """把类名收成可以放进路径的一段。"""
-    text = str(name).strip() or "unknown"
-    return text.replace("/", "_").replace("\\", "_")
 
 
 def error_pair_dirname(class_name: str, class_name_pred: str) -> str:
@@ -266,7 +262,7 @@ def error_pair_dirname(class_name: str, class_name_pred: str) -> str:
     Returns:
         去掉路径分隔符后的目录名。
     """
-    return f"{_path_component(class_name)}__{_path_component(class_name_pred)}"
+    return f"{path_component(class_name)}__{path_component(class_name_pred)}"
 
 
 def error_pair_bgr(class_id: int, class_id_pred: int) -> tuple[int, int, int]:
@@ -304,28 +300,6 @@ def draw_error_pair_border(
     thickness = max(1, min(int(thickness), max(1, height // 2), max(1, width // 2)))
     cv2.rectangle(img, (0, 0), (width - 1, height - 1), color, thickness)
     return img
-
-
-def unique_jpg_path(directory: Path, stem: str) -> Path:
-    """返回目录里尚未占用的 ``stem.jpg``。
-
-    Args:
-        directory: 目标目录。不存在时创建。
-        stem: 文件名主干。
-
-    Returns:
-        ``stem.jpg``。已存在时依次用 ``stem_1.jpg``、``stem_2.jpg``。
-    """
-    directory.mkdir(parents=True, exist_ok=True)
-    candidate = directory / f"{stem}.jpg"
-    if not candidate.exists():
-        return candidate
-    index = 1
-    while True:
-        candidate = directory / f"{stem}_{index}.jpg"
-        if not candidate.exists():
-            return candidate
-        index += 1
 
 
 def class_names_for_ids(
@@ -415,6 +389,7 @@ def classification_tables(
     target_ids: list[int],
     pred_ids: list[int],
     class_names: list[str],
+    counts: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """计算逐类精确率、召回率、F1，以及全体准确率和宏平均。
 
@@ -425,11 +400,13 @@ def classification_tables(
         target_ids: 真值类别编号。
         pred_ids: 预测类别编号。
         class_names: 与类别编号对齐的类名。
+        counts: 已经算好的混淆矩阵。为空时现算。
 
     Returns:
         逐类表和一行汇总表。
     """
-    counts = confusion_counts(target_ids, pred_ids, len(class_names))
+    if counts is None:
+        counts = confusion_counts(target_ids, pred_ids, len(class_names))
     rows: list[dict[str, Any]] = []
     precisions: list[float | None] = []
     recalls: list[float | None] = []
@@ -471,29 +448,24 @@ def classification_tables(
     return pd.DataFrame(rows), summary
 
 
-def write_confusion_matrix_png(
-    target_ids: list[int],
-    pred_ids: list[int],
+def render_confusion_matrix_rgb(
+    counts: np.ndarray,
     class_names: list[str],
-    path: Path,
-) -> None:
-    """把混淆矩阵写成 PNG。行是真值，列是预测。
+) -> np.ndarray:
+    """把混淆矩阵画成 RGB 图。行是真值，列是预测。
 
     Args:
-        target_ids: 真值类别编号。
-        pred_ids: 预测类别编号。
+        counts: 行是真值、列是预测的样本数矩阵。
         class_names: 坐标轴上的类名。
-        path: 输出文件路径。
-    """
-    import matplotlib
 
-    if matplotlib.get_backend().lower() != "agg":
-        matplotlib.use("Agg", force=True)
+    Returns:
+        HWC 排列的 RGB uint8 图。
+    """
+    ensure_agg_backend()
     import matplotlib.pyplot as plt
     import seaborn as sns
 
     num_classes = len(class_names)
-    counts = confusion_counts(target_ids, pred_ids, num_classes)
     fig, ax = plt.subplots(
         figsize=(max(6.0, 0.9 * num_classes + 2), max(5.0, 0.9 * num_classes + 2))
     )
@@ -510,47 +482,65 @@ def write_confusion_matrix_png(
     ax.set_ylabel("True")
     ax.set_title("Confusion matrix")
     fig.tight_layout()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=120)
-    plt.close(fig)
+    return rgb_from_matplotlib_figure(fig)
 
 
-class _ImageClassifierDiskCallback(pl.Callback):
-    """把图和表写到 ``save_dir``。省略时用 ``trainer.log_dir``。
+def write_confusion_matrix_png(
+    target_ids: list[int],
+    pred_ids: list[int],
+    class_names: list[str],
+    path: Path,
+    counts: np.ndarray | None = None,
+) -> np.ndarray:
+    """把混淆矩阵写成 PNG。行是真值，列是预测。
 
-    Attributes:
-        save_dir: 已经解析出的输出目录。尚未解析时为 ``None``。
+    Args:
+        target_ids: 真值类别编号。
+        pred_ids: 预测类别编号。
+        class_names: 坐标轴上的类名。
+        path: 输出文件路径。
+        counts: 已经算好的混淆矩阵。为空时现算。
+
+    Returns:
+        写入文件的 RGB 图。
     """
-
-    def __init__(self, save_dir: str | None = None) -> None:
-        """记下配置的输出目录。
-
-        Args:
-            save_dir: 写入根目录。为 ``None`` 时稍后用本次运行的日志目录。
-        """
-        super().__init__()
-        self._configured_save_dir = Path(save_dir) if save_dir else None
-        self.save_dir: Path | None = None
-        self._dirs_ready = False
-
-    def _root(self, trainer) -> Path | None:
-        """解析并创建输出根目录，找不到目录时返回空。"""
-        if self._dirs_ready:
-            return self.save_dir
-        root = self._configured_save_dir
-        if root is None:
-            root = getattr(trainer, "log_dir", None)
-            if not root:
-                trainer_logger = getattr(trainer, "logger", None)
-                root = getattr(trainer_logger, "log_dir", None) if trainer_logger is not None else None
-        self.save_dir = Path(root) if root else None
-        self._dirs_ready = True
-        if self.save_dir is not None:
-            self.save_dir.mkdir(parents=True, exist_ok=True)
-        return self.save_dir
+    if counts is None:
+        counts = confusion_counts(target_ids, pred_ids, len(class_names))
+    image_rgb = render_confusion_matrix_rgb(counts, class_names)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR))
+    return image_rgb
 
 
-class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
+def _draw_classification_sample(
+    dataset: ImageClassifierDataset,
+    sample: dict[str, Any],
+    *,
+    class_name: str | None = None,
+    class_id: int | None = None,
+    class_name_pred: str | None = None,
+    class_id_pred: int | None = None,
+    class_id_conf: float | None = None,
+) -> np.ndarray:
+    """把一个分类样本还原成图，并写下真值或预测标签。"""
+    img_np = dataset.convert_img_from_tensor_to_numpy(sample["img_tv_transformed"])
+    return dataset.draw_target_and_predict_label_on_numpy(
+        img_np,
+        class_name=class_name,
+        class_id=class_id,
+        class_name_pred=class_name_pred,
+        class_id_pred=class_id_pred,
+        class_id_conf=class_id_conf,
+    )
+
+
+def _write_rows_csv(path: Path, rows: list[dict[str, Any]], message: str) -> None:
+    """把结果行写成 CSV，并记下保存路径。"""
+    pd.DataFrame(rows).to_csv(path, index=False)
+    logger.info(message, path)
+
+
+class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
     """测试时写错分图、混淆矩阵、逐类指标和框级分类预测表。
 
     ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``。错分图按
@@ -628,7 +618,7 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
             batch_idx: 本 batch 在 epoch 里的下标。本回调不读取它。
             dataloader_idx: 当前 dataloader 的下标。只有 0 号写入框级预测行。
         """
-        if outputs is None or not self._prepare_output_dirs(trainer):
+        if not is_rank_zero(trainer) or outputs is None or not self._prepare_output_dirs(trainer):
             return
         metric_preds = outputs.get("metric_preds")
         if metric_preds is None:
@@ -639,7 +629,6 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
         pred_conf = metric_preds["pred_conf"]
         for index in range(len(net_in)):
             self._record_test_sample(
-                trainer,
                 dataset,
                 net_in[index],
                 net_out,
@@ -656,29 +645,30 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
             trainer: 当前训练器。
             pl_module: 当前模块。
         """
+        if not is_rank_zero(trainer):
+            return
         if self._test_target_ids and self._prepare_output_dirs(trainer):
             self._write_test_metrics(trainer, pl_module)
         if self.csv_table_test and self.save_dir is not None:
-            csv_save_path = self.save_dir / "test_results.csv"
-            pd.DataFrame(self.csv_table_test).to_csv(csv_save_path, index=False)
-            logger.info("预测结果已保存到: %s", csv_save_path)
-        if _is_rank_zero(trainer) and self._prepare_output_dirs(trainer) and self._class_score_rows:
+            _write_rows_csv(
+                self.save_dir / "test_results.csv",
+                self.csv_table_test,
+                "预测结果已保存到: %s",
+            )
+        if self._prepare_output_dirs(trainer) and self._class_score_rows:
             dataset = getattr(getattr(trainer, "test_dataloaders", None), "dataset", None)
             _write_expanded_class_prediction_csvs(self.save_dir, dataset, self._class_score_rows)
 
     def _prepare_output_dirs(self, trainer) -> bool:
         """准备测试图片目录，没有输出根目录时返回假。"""
-        root = self._root(trainer)
-        if root is None:
+        path = self._prepare_subdir(trainer, "test")
+        if path is None:
             return False
-        if self.save_dir_test is None:
-            self.save_dir_test = root / "test"
-            self.save_dir_test.mkdir(parents=True, exist_ok=True)
+        self.save_dir_test = path
         return True
 
     def _record_test_sample(
         self,
-        trainer,
         dataset: ImageClassifierDataset,
         sample: dict[str, Any],
         net_out: dict[str, Any],
@@ -698,9 +688,9 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
         self._test_target_ids.append(class_id)
         self._test_pred_ids.append(class_id_pred)
 
-        img_np = dataset.convert_img_from_tensor_to_numpy(sample["img_tv_transformed"])
-        img_np = dataset.draw_target_and_predict_label_on_numpy(
-            img_np,
+        img_np = _draw_classification_sample(
+            dataset,
+            sample,
             class_name=class_name,
             class_id=class_id,
             class_name_pred=class_name_pred,
@@ -713,25 +703,16 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
         save_path = self._maybe_save_test_image(
             img_path, img_np, class_name, class_name_pred, is_correct
         )
-        self.csv_table_test.append(
-            {
-                "img_path": str(img_path),
-                "class_id": class_id,
-                "class_id_pred": class_id_pred,
-                "class_name_pred": class_name_pred,
-                "class_name": class_name,
-                "confidence_pred": confidence_pred,
-                "save_path": save_path,
-            }
+        self._append_test_row(
+            img_path,
+            class_id,
+            class_name,
+            class_id_pred,
+            class_name_pred,
+            confidence_pred,
+            save_path,
+            dataloader_idx,
         )
-        if dataloader_idx == 0 and _is_rank_zero(trainer):
-            self._class_score_rows.append(
-                (
-                    str(class_id_pred),
-                    str(class_name_pred),
-                    _format_confidence(confidence_pred),
-                )
-            )
 
     def _maybe_save_test_image(
         self,
@@ -753,6 +734,37 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
         self._saved_pairs[pair_key] = saved + 1
         return save_path
 
+    def _append_test_row(
+        self,
+        img_path: Path,
+        class_id: int,
+        class_name: str,
+        class_id_pred: int,
+        class_name_pred: str,
+        confidence_pred: float,
+        save_path: str,
+        dataloader_idx: int,
+    ) -> None:
+        """追加一行逐图测试结果，并在 0 号 dataloader 上记下扩表预测。"""
+        self.csv_table_test.append(
+            {
+                "img_path": str(img_path),
+                "class_id": class_id,
+                "class_id_pred": class_id_pred,
+                "class_name_pred": class_name_pred,
+                "class_name": class_name,
+                "confidence_pred": confidence_pred,
+                "save_path": save_path,
+            }
+        )
+        if dataloader_idx == 0:
+            self._class_score_rows.append(
+                (
+                    str(class_id_pred),
+                    str(class_name_pred),
+                    format_optional_float(confidence_pred),
+                )
+            )
 
     def _write_test_metrics(self, trainer, pl_module) -> None:
         """写混淆矩阵、逐类指标和测试汇总，并把矩阵送到 TensorBoard。"""
@@ -762,24 +774,23 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
             self._test_target_ids,
             self._test_pred_ids,
         )
+        counts = confusion_counts(
+            self._test_target_ids, self._test_pred_ids, len(class_names)
+        )
         matrix_path = self.save_dir / "confusion_matrix.png"
-        write_confusion_matrix_png(
+        image_rgb = write_confusion_matrix_png(
             self._test_target_ids,
             self._test_pred_ids,
             class_names,
             matrix_path,
+            counts=counts,
         )
-        matrix_bgr = cv2.imread(str(matrix_path), cv2.IMREAD_COLOR)
-        if matrix_bgr is not None:
-            self._log_confusion_matrix(
-                trainer,
-                pl_module,
-                cv2.cvtColor(matrix_bgr, cv2.COLOR_BGR2RGB),
-            )
+        add_image_to_loggers(trainer, pl_module, "test/confusion_matrix", image_rgb)
         detail, summary = classification_tables(
             self._test_target_ids,
             self._test_pred_ids,
             class_names,
+            counts=counts,
         )
         detail_path = self.save_dir / "per_class_metrics.csv"
         summary_path = self.save_dir / "test_metric_summary.csv"
@@ -790,24 +801,8 @@ class SaveImageClassifierTestEvaluationCallback(_ImageClassifierDiskCallback):
         logger.info("测试汇总已保存到: %s", summary_path)
         logger.info("测试图片已保存到: %s", self.save_dir_test)
 
-    def _log_confusion_matrix(self, trainer, pl_module, image_rgb: np.ndarray) -> None:
-        """把混淆矩阵写入支持 ``add_image`` 的 logger。"""
-        tensor = torch.from_numpy(np.ascontiguousarray(image_rgb)).permute(2, 0, 1)
-        loggers = list(getattr(trainer, "loggers", None) or [])
-        if not loggers and getattr(trainer, "logger", None) is not None:
-            loggers = [trainer.logger]
-        step = int(getattr(pl_module, "global_step", 0))
-        for tb_logger in loggers:
-            experiment = getattr(tb_logger, "experiment", None)
-            if experiment is None or not hasattr(experiment, "add_image"):
-                continue
-            try:
-                experiment.add_image("test/confusion_matrix", tensor, global_step=step)
-            except Exception as exc:
-                logger.warning("failed to log confusion matrix to TensorBoard: %s", exc)
 
-
-class SaveImageClassifierPredictVisualizationCallback(_ImageClassifierDiskCallback):
+class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
     """预测时写图片和 ``prediction_results.csv``。
 
     预测没有真值，只画预测标签。``save_dir`` 为 ``None`` 时使用
@@ -862,7 +857,12 @@ class SaveImageClassifierPredictVisualizationCallback(_ImageClassifierDiskCallba
             batch_idx: 本 batch 在 epoch 里的下标。本回调不读取它。
             dataloader_idx: 当前 dataloader 的下标。只处理 0 号。
         """
-        if dataloader_idx != 0 or outputs is None or not self._prepare_output_dirs(trainer):
+        if (
+            dataloader_idx != 0
+            or not is_rank_zero(trainer)
+            or outputs is None
+            or not self._prepare_output_dirs(trainer)
+        ):
             return
         metric_preds = outputs.get("metric_preds")
         if metric_preds is None:
@@ -881,20 +881,22 @@ class SaveImageClassifierPredictVisualizationCallback(_ImageClassifierDiskCallba
             trainer: 当前训练器。
             pl_module: 当前模块。本回调不读取它。
         """
+        if not is_rank_zero(trainer):
+            return
         if not self.csv_table_pred or not self._prepare_output_dirs(trainer):
             return
-        csv_save_path = self.save_dir / "prediction_results.csv"
-        pd.DataFrame(self.csv_table_pred).to_csv(csv_save_path, index=False)
-        logger.info("预测结果已保存到: %s", csv_save_path)
+        _write_rows_csv(
+            self.save_dir / "prediction_results.csv",
+            self.csv_table_pred,
+            "预测结果已保存到: %s",
+        )
 
     def _prepare_output_dirs(self, trainer) -> bool:
         """准备预测图片目录，没有输出根目录时返回假。"""
-        root = self._root(trainer)
-        if root is None:
+        path = self._prepare_subdir(trainer, "predict")
+        if path is None:
             return False
-        if self.save_dir_pred is None:
-            self.save_dir_pred = root / "predict"
-            self.save_dir_pred.mkdir(parents=True, exist_ok=True)
+        self.save_dir_pred = path
         return True
 
     def _save_predict_sample(
@@ -910,9 +912,9 @@ class SaveImageClassifierPredictVisualizationCallback(_ImageClassifierDiskCallba
         class_id_pred = pred_ids[index].item()
         class_name_pred = dataset.class_name_for_id(class_id_pred)
         confidence_pred = pred_conf[index].item()
-        img_np = dataset.convert_img_from_tensor_to_numpy(sample["img_tv_transformed"])
-        img_np = dataset.draw_target_and_predict_label_on_numpy(
-            img_np,
+        img_np = _draw_classification_sample(
+            dataset,
+            sample,
             class_name_pred=class_name_pred,
             class_id_pred=class_id_pred,
             class_id_conf=confidence_pred,
@@ -930,22 +932,6 @@ class SaveImageClassifierPredictVisualizationCallback(_ImageClassifierDiskCallba
         )
 
 
-def _is_rank_zero(trainer) -> bool:
-    """当前进程是全局 rank 0，训练器没有该属性时按 rank 0 处理。"""
-    return bool(getattr(trainer, "is_global_zero", True))
-
-
-def _format_confidence(value: float) -> str:
-    """把有限置信度收成文本，缺失或非有限时返回空字符串。"""
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return ""
-    if not np.isfinite(number):
-        return ""
-    return format(number, ".6f").rstrip("0").rstrip(".")
-
-
 def _write_expanded_class_prediction_csvs(
     root: Path,
     dataset,
@@ -956,68 +942,20 @@ def _write_expanded_class_prediction_csvs(
     csv_paths = [Path(path) for path in (getattr(dataset, "csv_paths", []) or [])]
     if table is None or not csv_paths:
         return
-    if "detection_id" not in getattr(table, "columns", []):
-        logger.warning("测试表没有 detection_id，跳过分类预测表")
+    scored = score_map_by_detection_id(table, score_rows, log_label="分类预测表")
+    if scored is None:
         return
-    if len(table) != len(score_rows):
-        logger.warning(
-            "预测行数 %s 与筛后框数 %s 不一致，跳过分类预测表",
-            len(score_rows),
-            len(table),
-        )
-        return
-    scored: dict[str, tuple[str, str, str]] = {}
-    duplicated: set[str] = set()
-    for detection_id, scores in zip(table["detection_id"].astype(str), score_rows):
-        if detection_id in duplicated:
-            continue
-        if detection_id in scored:
-            logger.warning("detection_id 重复，该框不写预测: %s", detection_id)
-            duplicated.add(detection_id)
-            del scored[detection_id]
-            continue
-        scored[detection_id] = scores
-    used_names: set[str] = set()
-    for csv_path in csv_paths:
-        _write_one_expanded_class_csv(root, csv_path, scored, used_names)
 
-
-def _write_one_expanded_class_csv(
-    root: Path,
-    csv_path: Path,
-    scored: dict[str, tuple[str, str, str]],
-    used_names: set[str],
-) -> None:
-    """写出一张扩列后的测试表副本，路径与原表相同时拒绝覆盖。"""
-    if not csv_path.is_file():
-        logger.warning("测试表不存在，跳过分类预测表: %s", csv_path)
-        return
-    out_name = csv_path.name
-    if out_name in used_names:
-        out_name = f"{csv_path.parent.name}_{csv_path.name}"
-    used_names.add(out_name)
-    out_path = root / out_name
-    if out_path.resolve() == csv_path.resolve():
-        logger.warning("分类预测表与原表路径相同，拒绝覆盖: %s", csv_path)
-        return
-    with csv_path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        fieldnames = list(reader.fieldnames or [])
-        source_rows = list(reader)
-    if "detection_id" not in fieldnames:
-        logger.warning("测试表没有 detection_id，跳过分类预测表: %s", csv_path)
-        return
-    collision = [name for name in _CLASS_PRED_COLUMNS if name in fieldnames]
-    if collision:
-        logger.warning("测试表已有预测列，跳过: %s", ", ".join(collision))
-        return
-    for row in source_rows:
-        detection_id = (row.get("detection_id") or "").strip()
-        scores = scored.get(detection_id)
+    def fill_row(row: dict[str, str], scores: tuple[str, str, str] | None) -> None:
+        """把一类预测写进扩表行，没有预测时留空。"""
         for index, column in enumerate(_CLASS_PRED_COLUMNS):
             row[column] = "" if scores is None else scores[index]
-    with out_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=[*fieldnames, *_CLASS_PRED_COLUMNS])
-        writer.writeheader()
-        writer.writerows(source_rows)
-    logger.info("分类预测表已保存到: %s", out_path)
+
+    write_expanded_csvs_by_detection_id(
+        root,
+        csv_paths,
+        scored,
+        _CLASS_PRED_COLUMNS,
+        fill_row,
+        log_label="分类预测表",
+    )
