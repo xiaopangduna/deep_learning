@@ -374,6 +374,7 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         不写这份表。不保存的样本不还原图像，也不画标签。
         全部产物只写本地，不进 TensorBoard。只处理 0 号测试 dataloader。
         画图或写盘失败时记下日志，继续处理后续样本和表格。
+        结束落盘时，指标、逐图 CSV 和框级扩表各自失败，互不影响。
     """
 
     def __init__(
@@ -441,7 +442,12 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         if parsed is None:
             return
         dataset, net_in, net_out, pred_ids, pred_conf = parsed
-        for index in range(len(net_in)):
+        try:
+            count = self._test_batch_count(net_in, net_out, pred_ids, pred_conf)
+        except Exception as exc:
+            logger.warning("测试 batch 长度无法对齐，%s", exc)
+            return
+        for index in range(count):
             self._record_test_sample(dataset, net_in[index], net_out, pred_ids, pred_conf, index)
 
     def on_test_end(self, trainer, pl_module):
@@ -453,10 +459,7 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         """
         if not is_rank_zero(trainer) or not self._prepare_output_dirs(trainer):
             return
-        try:
-            self._write_test_outputs(trainer)
-        except Exception as exc:
-            logger.warning("测试评估落盘失败，%s", exc)
+        self._write_test_outputs(trainer)
 
     def _prepare_output_dirs(self, trainer) -> bool:
         """准备测试图片目录，没有输出根目录时返回假。"""
@@ -480,6 +483,23 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
             return None
         net_in, net_out = batch
         return dataset, net_in, net_out, metric_preds["pred_ids"], metric_preds["pred_conf"]
+
+    def _test_batch_count(self, net_in, net_out, pred_ids, pred_conf) -> int:
+        """按输入、标注和预测的最短长度截齐本 batch。"""
+        count = min(
+            len(net_in),
+            len(pred_ids),
+            len(pred_conf),
+            len(net_out.get("class_id", [])),
+            len(net_out.get("class_name", [])),
+        )
+        if count < len(net_in):
+            logger.warning(
+                "测试 batch 长度不一致，按 %s 条记录，输入 %s 条",
+                count,
+                len(net_in),
+            )
+        return count
 
     def _record_test_sample(
         self,
@@ -620,18 +640,29 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         )
 
     def _write_test_outputs(self, trainer) -> None:
-        """写出指标、逐图 CSV 和框级预测表。"""
+        """写出指标、逐图 CSV 和框级预测表。一份失败不影响其余两份。"""
         if self._test_target_ids:
-            self._write_test_metrics(trainer)
+            try:
+                self._write_test_metrics(trainer)
+            except Exception as exc:
+                logger.warning("测试指标落盘失败，%s", exc)
         if self.csv_table_test:
-            write_rows_csv(
-                self.save_dir / "test_results.csv",
-                self.csv_table_test,
-                "预测结果已保存到: %s",
-            )
+            try:
+                write_rows_csv(
+                    self.save_dir / "test_results.csv",
+                    self.csv_table_test,
+                    "预测结果已保存到: %s",
+                )
+            except Exception as exc:
+                logger.warning("逐图测试结果落盘失败，%s", exc)
         if self._class_score_rows:
-            dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
-            _write_expanded_class_prediction_csvs(self.save_dir, dataset, self._class_score_rows)
+            try:
+                dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
+                _write_expanded_class_prediction_csvs(
+                    self.save_dir, dataset, self._class_score_rows
+                )
+            except Exception as exc:
+                logger.warning("框级分类预测表落盘失败，%s", exc)
 
     def _write_test_metrics(self, trainer) -> None:
         """写混淆矩阵、逐类指标和测试汇总。"""
