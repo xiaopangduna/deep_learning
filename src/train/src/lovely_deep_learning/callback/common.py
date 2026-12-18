@@ -5,11 +5,12 @@
 @Author  :   xiaopangdun
 @Email  :   18675381281@163.com
 @Version :   1.0
-@Desc    :   回调共用的 rank 判断、输出目录和 TensorBoard 写图。
+@Desc    :   回调共用的 rank 判断、batch 数、输出目录和 TensorBoard 写图。
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,29 @@ def is_rank_zero(trainer) -> bool:
         是 rank 0 时为真。
     """
     return bool(getattr(trainer, "is_global_zero", True))
+
+
+def finite_batch_count(num_batches: Any) -> int | None:
+    """把 Lightning 的 batch 数收成正整数。
+
+    Args:
+        num_batches: Lightning 给出的 batch 数，可能是列表、无穷或空值。
+
+    Returns:
+        正整数。0、无穷或空列表时返回 ``None``，表示本 epoch 不记录。
+    """
+    if isinstance(num_batches, (list, tuple)):
+        if not num_batches:
+            return None
+        num_batches = num_batches[0]
+    if isinstance(num_batches, bool) or num_batches is None:
+        return None
+    if isinstance(num_batches, float) and not math.isfinite(num_batches):
+        return None
+    if isinstance(num_batches, (int, float)):
+        count = int(num_batches)
+        return count if count > 0 else None
+    return None
 
 
 def skip_rank_or_sanity(trainer) -> bool:

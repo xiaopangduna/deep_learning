@@ -26,10 +26,10 @@ from torchvision.utils import make_grid
 from .common import (
     SaveDirCallback,
     add_image_to_loggers,
+    finite_batch_count,
     is_rank_zero,
     skip_rank_or_sanity,
 )
-from .sample_batch import TrainValSamplePicker
 from ..dataset.image_classifier import ImageClassifierDataset
 from ..utils.detection_csv import (
     score_map_by_detection_id,
@@ -48,9 +48,8 @@ _CLASS_PRED_COLUMNS = ("pred_class_id", "pred_class_name", "pred_confidence")
 class LogImageClassifierValVisualizationCallback(pl.Callback):
     """把验证集分类样本写入 TensorBoard。
 
-    每个 epoch 抽一个验证 batch，再抽 ``max_images`` 张。只有全局 rank 0 写入。
-    sanity check 不记录。没有支持 ``add_image`` 的 logger 时跳过。
-    训练增强图不在这里记录。
+    每个 epoch 抽一个验证 batch，再从中抽 ``max_images`` 张。只有全局
+    rank 0 写入。sanity check 不记录。没有支持 ``add_image`` 的 logger 时跳过。
 
     Methods:
         on_validation_epoch_start: 为本 epoch 的验证抽取一个 batch。
@@ -70,14 +69,12 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
         self,
         max_images: int = 4,
         nrow: int = 2,
-        seed: int = 0,
     ) -> None:
-        """记下抽样张数、网格列数和随机种子。
+        """记下抽样张数和网格列数。
 
         Args:
             max_images: 每个 batch 最多画的张数。
             nrow: 网格每行的张数。
-            seed: 抽样种子。
 
         Raises:
             ValueError: ``max_images`` 不是正数。
@@ -90,7 +87,8 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
             raise ValueError(f"nrow 须为正数，收到 {nrow}")
         self.max_images = int(max_images)
         self.nrow = int(nrow)
-        self._samples = TrainValSamplePicker(seed)
+        self._rng = random.Random()
+        self.val_batch_idx: int | None = None
 
     def on_validation_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
         """为本 epoch 的验证抽取一个 batch。sanity check 不抽。
@@ -100,9 +98,10 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
             pl_module: 当前模块。本回调不读取它。
         """
         if getattr(trainer, "sanity_checking", False):
-            self._samples.val_batch_idx = None
+            self.val_batch_idx = None
             return
-        self._samples.choose_val_batch(getattr(trainer, "num_val_batches", None))
+        count = finite_batch_count(getattr(trainer, "num_val_batches", None))
+        self.val_batch_idx = None if count is None else self._rng.randrange(count)
 
     def on_validation_batch_end(
         self,
@@ -136,10 +135,9 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
         batch_idx: int,
     ) -> None:
         """rank 0 且为本 epoch 抽中的验证批次时，把分类样本写入 TensorBoard。"""
-        chosen_batch_idx = self._samples.val_batch_idx
         if skip_rank_or_sanity(trainer):
             return
-        if chosen_batch_idx is None or batch_idx != chosen_batch_idx:
+        if self.val_batch_idx is None or batch_idx != self.val_batch_idx:
             return
         if outputs is None or not isinstance(outputs, dict):
             return
@@ -178,7 +176,8 @@ class LogImageClassifierValVisualizationCallback(pl.Callback):
         pred_ids = metric_preds["pred_ids"]
         pred_conf = metric_preds["pred_conf"]
         count = min(len(net_in), len(pred_ids), len(net_out["class_id"]))
-        indices = self._samples.image_indices(count, self.max_images)
+        take = min(self.max_images, count)
+        indices = self._rng.sample(range(count), take) if take > 0 else []
         if not indices:
             return
 

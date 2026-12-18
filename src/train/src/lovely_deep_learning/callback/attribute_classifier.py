@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import random
 from pathlib import Path
 from typing import Any
 
@@ -24,10 +25,10 @@ from torchvision.utils import make_grid
 from .common import (
     SaveDirCallback,
     add_image_to_loggers,
+    finite_batch_count,
     is_rank_zero,
     skip_rank_or_sanity,
 )
-from .sample_batch import TrainValSamplePicker
 from ..dataset.base import BaseDataset
 from ..utils.batch import model_float_images, stack_batch_images
 from ..utils.detection_csv import (
@@ -737,13 +738,12 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
         nrow: 网格每行的张数。
     """
 
-    def __init__(self, max_images: int = 4, nrow: int = 2, seed: int = 0) -> None:
-        """记下抽样张数、网格列数和随机种子。
+    def __init__(self, max_images: int = 4, nrow: int = 2) -> None:
+        """记下抽样张数和网格列数。
 
         Args:
             max_images: 每个 batch 最多画的张数。
             nrow: 网格每行的张数。
-            seed: 抽样种子。
 
         Raises:
             ValueError: ``max_images`` 不是正数。
@@ -756,7 +756,9 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             raise ValueError(f"nrow 须为正数，收到 {nrow}")
         self.max_images = int(max_images)
         self.nrow = int(nrow)
-        self._samples = TrainValSamplePicker(seed)
+        self._rng = random.Random()
+        self.train_batch_idx: int | None = None
+        self.val_batch_idx: int | None = None
 
     def on_train_epoch_start(self, trainer, pl_module) -> None:
         """为本 epoch 的训练抽取一个 batch。
@@ -765,7 +767,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             trainer: 当前训练器。
             pl_module: 当前模块。本回调不读取它。
         """
-        self._samples.choose_train_batch(getattr(trainer, "num_training_batches", None))
+        self.train_batch_idx = self._choose_batch(getattr(trainer, "num_training_batches", None))
 
     def on_validation_epoch_start(self, trainer, pl_module) -> None:
         """为本 epoch 的验证抽取一个 batch。sanity check 不抽。
@@ -775,9 +777,9 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             pl_module: 当前模块。本回调不读取它。
         """
         if getattr(trainer, "sanity_checking", False):
-            self._samples.val_batch_idx = None
+            self.val_batch_idx = None
             return
-        self._samples.choose_val_batch(getattr(trainer, "num_val_batches", None))
+        self.val_batch_idx = self._choose_batch(getattr(trainer, "num_val_batches", None))
 
     def on_train_batch_end(
         self,
@@ -807,7 +809,7 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             "train_dataset",
             "train/sample_attributes",
             "train",
-            self._samples.train_batch_idx,
+            self.train_batch_idx,
         )
 
     def on_validation_batch_end(
@@ -840,8 +842,15 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
             "val_dataset",
             "val/sample_attributes",
             "val",
-            self._samples.val_batch_idx,
+            self.val_batch_idx,
         )
+
+    def _choose_batch(self, num_batches) -> int | None:
+        """在有效的 batch 数里随机取一个下标。"""
+        count = finite_batch_count(num_batches)
+        if count is None:
+            return None
+        return self._rng.randrange(count)
 
     def _log_sampled_batch(
         self,
@@ -874,7 +883,10 @@ class LogAttributeClassifierTrainValVisualizationCallback(pl.Callback):
         try:
             display = [attribute_display_name(name) for name in names]
             panels = []
-            for index in self._samples.image_indices(int(pred.shape[0]), self.max_images):
+            count = int(pred.shape[0])
+            take = min(self.max_images, count)
+            indices = self._rng.sample(range(count), take) if take > 0 else []
+            for index in indices:
                 rows = visible_attribute_rows(display, probs[index], pred[index], target[index])
                 face = _face_bgr(dataset, net_in[index])
                 panels.append(render_attribute_panel(face, rows, with_target=True))

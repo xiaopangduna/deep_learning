@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -21,7 +22,7 @@ import numpy as np
 import torch
 from torchvision.utils import make_grid
 
-from .sample_batch import TrainValSamplePicker
+from .common import finite_batch_count
 from ..dataset.object_detect import ObjectDetectDataset
 from ..utils.batch import stack_batch_images
 from ..utils.box import (
@@ -97,21 +98,21 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
         max_images: int = 4,
         nrow: int = 2,
         match_iou_thres: float = 0.5,
-        seed: int = 0,
     ) -> None:
-        """记下抽样张数、网格列数、IoU 阈值和随机种子。
+        """记下抽样张数、网格列数和 IoU 阈值。
 
         Args:
             max_images: 每个 batch 最多画的张数。
             nrow: 网格每行的张数。
             match_iou_thres: 真值框和预测框配色使用的 IoU 阈值。
-            seed: 抽样种子。
         """
         super().__init__()
         self.max_images = int(max_images)
         self.nrow = int(nrow)
         self.match_iou_thres = float(match_iou_thres)
-        self._samples = TrainValSamplePicker(seed)
+        self._rng = random.Random()
+        self.train_batch_idx: int | None = None
+        self.val_batch_idx: int | None = None
 
     def on_train_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
         """为本 epoch 的训练抽取一个 batch。
@@ -120,7 +121,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             trainer: 当前训练器。
             pl_module: 当前模块。本回调不读取它。
         """
-        self._samples.choose_train_batch(getattr(trainer, "num_training_batches", None))
+        self.train_batch_idx = self._choose_batch(getattr(trainer, "num_training_batches", None))
 
     def on_validation_epoch_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
         """为本 epoch 的验证抽取一个 batch。sanity check 不抽。
@@ -130,9 +131,9 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             pl_module: 当前模块。本回调不读取它。
         """
         if getattr(trainer, "sanity_checking", False):
-            self._samples.val_batch_idx = None
+            self.val_batch_idx = None
             return
-        self._samples.choose_val_batch(getattr(trainer, "num_val_batches", None))
+        self.val_batch_idx = self._choose_batch(getattr(trainer, "num_val_batches", None))
 
     def on_train_batch_end(
         self,
@@ -162,7 +163,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             "train_dataset",
             "train/sample_detections",
             "train",
-            self._samples.train_batch_idx,
+            self.train_batch_idx,
         )
 
     def on_validation_batch_end(
@@ -195,8 +196,15 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             "val_dataset",
             "val/sample_detections",
             "val",
-            self._samples.val_batch_idx,
+            self.val_batch_idx,
         )
+
+    def _choose_batch(self, num_batches) -> int | None:
+        """在有效的 batch 数里随机取一个下标。"""
+        count = finite_batch_count(num_batches)
+        if count is None:
+            return None
+        return self._rng.randrange(count)
 
     def _try_log_batch(
         self,
@@ -258,14 +266,31 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             return
 
         net_in, _ = batch
-        box_fmt = _map_pred_box_format(pl_module)
-        indices = self._samples.image_indices(
-            min(len(metric_preds), len(net_in)),
-            self.max_images,
-        )
+        count = min(len(metric_preds), len(net_in))
+        take = min(self.max_images, count)
+        indices = self._rng.sample(range(count), take) if take > 0 else []
         if not indices:
             return
+        panels = self._detection_panels(
+            pl_module, dataset, net_in, net_out, metric_preds, indices
+        )
+        experiment.add_image(
+            tb_tag,
+            make_grid(panels, nrow=self.nrow),
+            global_step=pl_module.global_step,
+        )
 
+    def _detection_panels(
+        self,
+        pl_module: pl.LightningModule,
+        dataset: ObjectDetectDataset,
+        net_in: Any,
+        net_out: Any,
+        metric_preds: Any,
+        indices: list[int],
+    ) -> list[torch.Tensor]:
+        """把抽中的检测样本画成真值加预测面板。"""
+        box_fmt = _map_pred_box_format(pl_module)
         panels: list[torch.Tensor] = []
         for index in indices:
             img_np = dataset.convert_img_from_tensor_to_numpy(net_in[index]["img_tv_transformed"])
@@ -287,12 +312,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
                 iou_match_threshold=self.match_iou_thres,
             )
             panels.append(convert_img_from_numpy_to_tensor_uint8(panel))
-
-        experiment.add_image(
-            tb_tag,
-            make_grid(panels, nrow=self.nrow),
-            global_step=pl_module.global_step,
-        )
+        return panels
 
 
 class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
