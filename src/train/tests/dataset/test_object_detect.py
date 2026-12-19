@@ -1,9 +1,6 @@
-import pytest
-from pathlib import Path
 import cv2
 import torch
 import numpy as np
-from torchvision import tv_tensors
 from torchvision.transforms import v2
 from lovely_deep_learning.dataset.object_detect import ObjectDetectDataset
 
@@ -144,7 +141,7 @@ def test_ObjectDetectDataset_draw_label_on_numpy():
     img_np = cv2.imread(net_in["img_path"])
     bboxes_xyxy = net_out["bboxes_xyxy_abs_tv_transformed"].numpy()
     cls_np = net_out["cls_np"]
-    img_with_label = dataset.draw_label_on_numpy(img_np, bboxes_xyxy, cls_np)
+    dataset.draw_label_on_numpy(img_np, bboxes_xyxy, cls_np)
     np.testing.assert_allclose(
         bboxes_xyxy,
         expected_bboxes_xyxy,
@@ -152,8 +149,6 @@ def test_ObjectDetectDataset_draw_label_on_numpy():
         rtol=0.0,
         err_msg="像素 XYXY 与期望值逐元素绝对差应 ≤2",
     )
-    cv2.imwrite(
-        "./tmp/test_ObjectDetectDataset_draw_label_on_numpy.jpg", img_with_label)
 
 
 def test_ObjectDetectDataset_draw_target_and_predict_label_on_numpy():
@@ -187,10 +182,6 @@ def test_ObjectDetectDataset_draw_target_and_predict_label_on_numpy():
     h, w = img_np.shape[:2]
     gap = 3
     assert img_pair.shape == (h, 2 * w + gap, 3)
-    cv2.imwrite(
-        "./tmp/test_ObjectDetectDataset_draw_target_and_predict_label_on_numpy.jpg",
-        img_pair,
-    )
 
 
 def test_ObjectDetectDataset_draw_label_on_numpy_with_transform():
@@ -216,8 +207,6 @@ def test_ObjectDetectDataset_draw_label_on_numpy_with_transform():
         rtol=0.0,
         err_msg="像素 XYXY 与期望值逐元素绝对差应 ≤2",
     )
-    cv2.imwrite(
-        "./tmp/test_ObjectDetectDataset_draw_label_on_numpy_with_transform.jpg", img_with_label)
 
 
 def test_ObjectDetectDataset_without_train_aug_keeps_original_hw():
@@ -229,25 +218,3 @@ def test_ObjectDetectDataset_without_train_aug_keeps_original_hw():
     net_in, net_out = dataset[0]
     h, w = net_in["img_shape"][0], net_in["img_shape"][1]
     assert tuple(net_in["img_tv_transformed"].shape[-2:]) == (h, w)
-
-
-# 拼图已从 YOLOv8TrainAugment 移到 ObjectDetectDataset.mosaic，本测试仍把 mosaic_prob 传给训练变换，暂时整段注释。
-# def test_ObjectDetectDataset_yolov8_train_aug_outputs_square():
-#     from lovely_deep_learning.transforms.yolov8_train import YOLOv8TrainAugment
-#
-#     s = 64
-#     dataset = ObjectDetectDataset(
-#         csv_paths=PATH_CSV,
-#         key_map=KEY_MAP,
-#         transform=YOLOv8TrainAugment(mosaic_prob=1.0, mosaic_size=s, fliplr=0.0),
-#     )
-#     net_in, net_out = dataset[0]
-#     assert tuple(net_in["img_tv_transformed"].shape) == (3, s, s)
-#     assert net_in["img_tv_transformed"].dtype == torch.uint8
-#     boxes = net_out["bboxes_xyxy_abs_tv_transformed"]
-#     assert tuple(boxes.canvas_size) == (s, s)
-#     xyxy = boxes.as_subclass(torch.Tensor)
-#     if xyxy.numel():
-#         assert torch.all(xyxy[:, 2] > xyxy[:, 0])
-#         assert torch.all(xyxy[:, 0] >= 0)
-#         assert torch.all(xyxy[:, 2] <= s)

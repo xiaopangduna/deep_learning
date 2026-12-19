@@ -1,16 +1,23 @@
 trainer:
-  max_epochs: 100 # 随机初始化500，微调50
+  max_epochs: 5 # 随机初始化500，微调50
   accelerator: auto
   accumulate_grad_batches: 8
   callbacks:
-    - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierTrainValVisualizationCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierDistributionCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierValVisualizationCallback
       init_args:
         max_images: 9
         nrow: 3
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierAugmentDumpCallback
+      init_args:
+        max_samples: 8
+        repeats: 8
+        seed: 0
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestEvaluationCallback
       init_args:
-        save_dir: tmp       # 保存测试和预测结果的目录
-        test_only_save_mistake: true  # 只保存测试和预测结果的错误样本
+        save_dir: tmp       # 保存测试结果的目录
+        test_only_save_mistake: true  # 只保存测试错分样本
+        max_per_pair: 8     # 每个真值-预测目录最多保存的图片数
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
       init_args:
         save_dir: tmp
@@ -43,7 +50,7 @@ trainer:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
-        name: image_classifiter_IMAGE_NETTE  
+        name: image_classifiter_IMAGE_NETTE_mobilenet_v2  
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler

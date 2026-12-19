@@ -42,6 +42,7 @@ class BaseDataset(Dataset):
         整列按该 CSV 所在目录补成绝对路径；单元格本身已是绝对路径的保持不变。
         拼接按字符串完成，不展开符号链接。
         训练模块在每个 epoch 取 batch 前调用 refresh_sample_path_table。需要重抽样本的子类覆写它。
+        传入 sample_path_table 时跳过读 CSV，供分类样本表 cache 命中后直接装表。
     """
 
     def __init__(
@@ -49,6 +50,7 @@ class BaseDataset(Dataset):
         csv_paths: Sequence[str | Path],
         key_map: dict[str, str],
         transform: Callable | None = None,
+        sample_path_table: pd.DataFrame | None = None,
     ) -> None:
         """读入 CSV 并保存字段映射。
 
@@ -57,6 +59,8 @@ class BaseDataset(Dataset):
             key_map: 键是读入后的列名，值是 CSV 原表头。空字典表示不重命名。
                 每个值必须出现在表头中。未出现在值里的列保留原表头。
             transform: 样本变换。本类只保存，由子类在 __getitem__ 中调用。
+            sample_path_table: 已经建好的样本表。传入时不再读 CSV，但仍检查 CSV 文件存在。
+                None 表示按 csv_paths 现场读表。
 
         Raises:
             ValueError: csv_paths 为空、表头重复，或 key_map 指向不存在的列。
@@ -67,8 +71,11 @@ class BaseDataset(Dataset):
         self.csv_paths: list[Path] = [Path(p).expanduser().resolve() for p in csv_paths]
         self.key_map = key_map
         self.transform = transform
-
-        self.sample_path_table: pd.DataFrame = self._generate_sample_path_table()
+        if sample_path_table is None:
+            self.sample_path_table = self._generate_sample_path_table()
+            return
+        self._require_csv_files()
+        self.sample_path_table = sample_path_table
 
     def __len__(self) -> int:
         """返回 sample_path_table 的行数。"""
@@ -78,14 +85,17 @@ class BaseDataset(Dataset):
         """每个训练 epoch 取 batch 前调用。默认不改样本表。"""
         return
 
+    def _require_csv_files(self) -> None:
+        """确认 csv_paths 里的文件都存在。"""
+        for path in self.csv_paths:
+            if not path.is_file():
+                raise FileNotFoundError(f"CSV 文件不存在：{path}")
+
     def _generate_sample_path_table(self) -> pd.DataFrame:
         """合并 CSV，补全路径列，并按 key_map 重命名。"""
         if not self.csv_paths:
             raise ValueError("csv_paths 不能为空")
-
-        for path in self.csv_paths:
-            if not path.is_file():
-                raise FileNotFoundError(f"CSV 文件不存在：{path}")
+        self._require_csv_files()
 
         # 列集合须与首张表相同，顺序以首张为准。
         ref_headers = self.read_csv_fieldnames(self.csv_paths[0])

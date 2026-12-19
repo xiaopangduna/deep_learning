@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONFIG = "configs/experiments/image_classifiter_IMAGE_NETTE.yaml"
+CONFIG = "configs/experiments/image_classifiter/image_classifiter_IMAGE_NETTE.yaml"
 NUM_WORKERS_0 = ["--data.init_args.num_workers", "0"]
 
 
@@ -27,9 +27,6 @@ def _run_cli(args: list[str], *, timeout: int) -> subprocess.CompletedProcess[st
         text=True,
         timeout=timeout,
     )
-    if result.returncode != 0:
-        print(result.stdout)
-        print(result.stderr)
     return result
 
 
@@ -52,7 +49,7 @@ def _pick_latest_ckpt_after_fit(*, not_before: float) -> Path:
 
 @pytest.fixture(scope="module")
 def imagenette_ckpt() -> str:
-    """fit + max_epochs=1 产出 ckpt，供 prune / resume 等测试复用（缩短耗时）。"""
+    """fit + max_epochs=3 产出 ckpt，供 prune / resume 等测试复用（缩短耗时）。"""
     if not _imagenette_data_ready(REPO_ROOT):
         pytest.skip("缺少 datasets/IMAGENETTE（imagenette2-320 与 train.csv）")
 

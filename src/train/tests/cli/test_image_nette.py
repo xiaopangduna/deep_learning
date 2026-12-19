@@ -4,12 +4,12 @@
 
 一、``fit`` + ``--trainer.fast_dev_run`` — 仅验证能跑通（不要求产生 ``.ckpt``）。
 python scripts/train.py fit \
-  --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml \
+  --config configs/experiments/image_classifiter/image_classifiter_IMAGE_NETTE.yaml \
   --trainer.fast_dev_run true
 
 二、``fit`` + ``--trainer.max_epochs 3`` — 短程训练并产出 ``.ckpt``（module fixture，供场景三～九）。
 python scripts/train.py fit \
-  --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml \
+  --config configs/experiments/image_classifiter/image_classifiter_IMAGE_NETTE.yaml \
   --trainer.max_epochs 3
 
 三、``fit`` + ``--ckpt_path`` — 从已有 ckpt 断点续训。
@@ -53,7 +53,7 @@ python scripts/train.py prune \
 十、剪枝后微调：不在本文件做 CLI 自动化（避免 jsonargparse 对 ``weight_loader`` 多键合并顺序敏感）；本地请改 YAML 的 ``weight_loader.init_args.stages``（例如单步 ``format: torch_pruning`` + ``path: pruning*.pth``）后执行 ``fit``，或复制一份专用微调配置。
 修改 image_classifiter_IMAGE_NETTE.yaml 中 weight_loader.init_args.stages 为 torch_pruning 步，path 指向 pruning0.50_*.pth
 python scripts/train.py fit \
-  --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml \
+  --config configs/experiments/image_classifiter/image_classifiter_IMAGE_NETTE.yaml \
   --trainer.max_epochs 5
 
 python scripts/train.py fit \
@@ -82,7 +82,7 @@ def _default_pruned_pth_next_to_ckpt(ckpt_str: str) -> Path:
     """与 ``CONFIG`` 中 ``tp_pruner_cfg.pruning_ratio`` + :meth:`BasePruner.default_output_path_for_ratio` 一致。"""
     with (REPO_ROOT / CONFIG).open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    tp_cfg = cfg["model"]["init_args"]["model"]["pruner"]["init_args"]["tp_pruner_cfg"]
+    tp_cfg = cfg["model"]["init_args"]["model_cfg"]["pruner"]["init_args"]["tp_pruner_cfg"]
     tp_init = tp_cfg.get("init_args", tp_cfg)
     ratio = float(tp_init["pruning_ratio"])
     return BasePruner.default_output_path_for_ratio(ckpt_str, ratio)
@@ -110,7 +110,7 @@ def test_cli_01_fit_fast_dev_run_exits_ok() -> None:
 
 
 @pytest.mark.cli
-def test_cli_02_fit_max_epochs_five_produces_ckpt(imagenette_ckpt: str) -> None:
+def test_cli_02_fit_max_epochs_three_produces_ckpt(imagenette_ckpt: str) -> None:
     """二：fit + max_epochs=3 产生 .ckpt（由 module fixture 执行一次 fit）。"""
     path = Path(imagenette_ckpt)
     assert path.is_file()
@@ -119,7 +119,7 @@ def test_cli_02_fit_max_epochs_five_produces_ckpt(imagenette_ckpt: str) -> None:
 
 @pytest.mark.cli
 def test_cli_03_fit_resume_with_ckpt_path(imagenette_ckpt: str) -> None:
-    """三：fit + --ckpt_path 断点续训（ckpt 来自 5 epoch；``max_epochs=7`` 再训至多 7 轮）。"""
+    """三：fit + --ckpt_path 断点续训（ckpt 来自 3 epoch；``max_epochs=5`` 再训至多 5 轮）。"""
     result = _run_cli(
         [
             "python",

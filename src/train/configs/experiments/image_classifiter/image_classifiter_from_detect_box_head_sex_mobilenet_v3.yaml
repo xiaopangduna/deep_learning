@@ -7,10 +7,16 @@ trainer:
   accelerator: auto
   accumulate_grad_batches: 8
   callbacks:
-    - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierTrainValVisualizationCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierDistributionCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierValVisualizationCallback
       init_args:
         max_images: 9
         nrow: 3
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierAugmentDumpCallback
+      init_args:
+        max_samples: 8
+        repeats: 8
+        seed: 0
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestEvaluationCallback
       init_args:
         save_dir: null      # null：写入本次 test 的 logger 目录 logs/.../version_N

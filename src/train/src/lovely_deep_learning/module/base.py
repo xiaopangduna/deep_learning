@@ -48,7 +48,8 @@ class BaseModule(pl.LightningModule):
         metrics: 指标模块。
 
     Note:
-        batch 是 (net_in, net_out)。net_in 是每样本字典的元组。
+        batch 是 (net_in, net_out)。分类的 net_in 是已堆叠图像的字典，
+        ``img`` 为 ``[B, C, H, W]``。检测和属性分类的 net_in 仍是每样本字典的元组。
         分类的 net_out 是拼好的 dict，检测的 net_out 是每图字典的元组。
         training_step 返回 loss、metric_preds、net_out，其中 metric_preds 恒为 None。
         验证和测试不返回 loss。predict_step 只返回 metric_preds。

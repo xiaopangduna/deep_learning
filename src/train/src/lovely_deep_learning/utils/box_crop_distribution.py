@@ -1,14 +1,11 @@
-# -*- encoding: utf-8 -*-
-"""框级分类在筛选之后的分布。只读 CSV 列，不开图像。
-
-丢掉的框按互斥顺序计数，三者之和加上保留数等于过滤前行数：
-
-1. 无效框：宽高非正、宽高大于 1、坐标不是数字，或框和图像没有交集
-2. 其余里短边 ``min(w*img_w, h*img_h)`` 小于 ``min_side_px``
-3. 其余里类别不在 ``class_groups`` 中。未传分组时这一项为 0
-
-几何量只在保留下来的框上计算。``short_side_before_filter`` 是有效框在短边阈值之前的分布，
-用来看 ``min_side_px`` 切掉了多少。建议损失权重为 ``n / (k * n_c)``，``k`` 是有样本的类别数，均值为 1。
+# -*- coding: utf-8 -*-
+"""
+@File    :   box_crop_distribution.py
+@Time    :   2026/12/18
+@Author  :   xiaopangdun
+@Email  :   18675381281@163.com
+@Version :   1.0
+@Desc    :   框级分类样本表的类别、几何分布，以及筛完后的划分对照。
 """
 
 from __future__ import annotations
@@ -18,7 +15,15 @@ from typing import Any, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from .plot import ensure_agg_backend, rgb_from_matplotlib_figure
 from .sample_filter import normalized_box_mask
+
+# 丢掉的框按互斥顺序计数，三者之和加上保留数等于过滤前行数：
+# 1. 无效框：宽高非正、宽高大于 1、坐标不是数字，或框和图像没有交集
+# 2. 其余里短边 min(w*img_w, h*img_h) 小于 min_side_px
+# 3. 其余里类别不在 class_groups 中。未传分组时这一项为 0
+# 几何量只在保留下来的框上计算。short_side_before_filter 是有效框在短边阈值之前的分布。
+# 建议损失权重为 n / (k * n_c)，k 是有样本的类别数，均值为 1。
 
 SHORT_SIDE_BINS = (
     ("lt_16", "16 以下", None, 16.0),
@@ -46,6 +51,21 @@ SHORT_SIDE_REPORT_BINS = (
 )
 
 _SHORT_SIDE_PERCENTILES = (5, 10, 25, 50, 75, 90, 95)
+_BOX_COLUMNS = ("cx", "cy", "w", "h", "img_w", "img_h")
+_SPLIT_ORDER = ("train", "val", "test", "predict")
+_SPLIT_TITLES = {
+    "train": "训练集",
+    "val": "验证集",
+    "test": "测试集",
+    "predict": "预测集",
+}
+_CHART_COLORS = {
+    "train": "#4C78A8",
+    "val": "#F58518",
+    "test": "#54A24B",
+    "predict": "#E45756",
+}
+MAX_CHART_CLASSES = 30
 
 
 def _parse_original_class_id(value: object) -> int:
@@ -393,8 +413,313 @@ def format_distribution_report(payload: dict[str, Any]) -> str:
     for split in payload["splits"]:
         paths = ", ".join(str(path) for path in split["csv_paths"])
         lines = [f"{split['title']}  {paths}"]
+        lines.extend(_overview_lines(split))
         lines.extend(_filter_lines(split))
+        lines.extend(_geometry_lines(split))
         lines.extend(_class_table(split["classes"]))
         lines.extend(split.get("warnings") or [])
         blocks.append(_ruled_block(lines))
     return "\n".join(blocks)
+
+
+def positive_sample_table(
+    table: pd.DataFrame, background_id: Optional[int]
+) -> pd.DataFrame:
+    """去掉背景行。没有类别列或没有背景 id 时返回原表。"""
+    if background_id is None or table.empty or "class_id" not in table.columns:
+        return table
+    ids = table["class_id"].map(_parse_original_class_id)
+    return table.loc[ids != int(background_id)].reset_index(drop=True)
+
+
+def split_overview(
+    table: pd.DataFrame,
+    background_id: Optional[int],
+    class_map: dict[int, str],
+) -> dict[str, Any]:
+    """统计筛完后一张样本表的行数、图像数和类别不均衡。"""
+    n_samples = int(len(table))
+    positives = positive_sample_table(table, background_id)
+    n_positive = int(len(positives))
+    n_background = n_samples - n_positive
+    n_images = 0
+    if n_samples and "img_path" in table.columns:
+        n_images = int(table["img_path"].astype(str).nunique())
+    counts = _class_counts(table, class_map)
+    present = [count for count in counts.values() if count > 0]
+    imbalance = None
+    if present and min(counts.values(), default=0) > 0:
+        imbalance = float(max(present)) / float(min(present))
+    return {
+        "n_samples": n_samples,
+        "n_positive": n_positive,
+        "n_background": n_background,
+        "n_images": n_images,
+        "samples_per_image": None if n_images == 0 else float(n_samples) / n_images,
+        "n_classes_present": len(present),
+        "imbalance": imbalance,
+    }
+
+
+def summarize_kept_dataset(dataset: Any, split: str) -> dict[str, Any]:
+    """从已经筛完的分类数据集汇总一个划分的分布。不开图像。"""
+    table = dataset.sample_path_table
+    background_id = getattr(dataset, "background_id", None)
+    raw_map = dict(getattr(dataset, "map_class_id_to_class_name", {}) or {})
+    class_map = {int(class_id): str(name) for class_id, name in raw_map.items()}
+    box_scale = float(getattr(dataset, "box_scale", 1.0))
+    has_label = "class_id" in table.columns
+    overview = split_overview(table, background_id, class_map)
+    classes: list[dict[str, Any]] = []
+    mapping = {"consistent": True, "continuous": True, "span": None, "warnings": []}
+    suggested_weight: dict[int, Optional[float]] = {}
+    if has_label:
+        classes, _weights, _ids = class_summary(table, class_map)
+        positives = positive_sample_table(table, background_id)
+        positive_map = {
+            class_id: name
+            for class_id, name in class_map.items()
+            if background_id is None or class_id != int(background_id)
+        }
+        positive_classes, _pos_weights, _pos_ids = class_summary(positives, positive_map)
+        suggested_weight = {
+            int(entry["class_id"]): entry["weight"] for entry in positive_classes
+        }
+        mapping_map = class_map
+        # 背景只加在训练集。验证和测试的映射里即使有 background，也不算缺类。
+        if split != "train" and background_id is not None:
+            mapping_map = {
+                class_id: name
+                for class_id, name in class_map.items()
+                if class_id != int(background_id)
+            }
+        mapping = mapping_status(table, mapping_map)
+    geometry = None
+    if all(column in table.columns for column in _BOX_COLUMNS):
+        geometry = geometry_summary(table, box_scale)
+    csv_paths = [str(path) for path in (getattr(dataset, "csv_paths", []) or [])]
+    return {
+        "split": split,
+        "title": _SPLIT_TITLES.get(split, split),
+        "csv_paths": csv_paths,
+        "classes": training_class_rows(classes) if classes else [],
+        "class_entries": classes,
+        "suggested_weight": suggested_weight,
+        "geometry": geometry,
+        "warnings": list(mapping.get("warnings") or []),
+        "box_scale": box_scale,
+        "min_side_px": float(getattr(dataset, "min_side_px", 0.0)),
+        **overview,
+    }
+
+
+def class_distribution_frame(records: Sequence[dict[str, Any]]) -> pd.DataFrame:
+    """把各划分的类别计数收成对照表。建议权重只取训练集正样本。"""
+    by_split = {record["split"]: record for record in records}
+    class_ids = _union_class_ids(records)
+    rows: list[dict[str, Any]] = []
+    train_weights = (by_split.get("train") or {}).get("suggested_weight") or {}
+    for class_id in class_ids:
+        row: dict[str, Any] = {
+            "class_id": int(class_id),
+            "class_name": _class_name_from_records(records, class_id),
+        }
+        train_ratio = None
+        for split in _SPLIT_ORDER:
+            record = by_split.get(split)
+            if record is None:
+                continue
+            count, ratio = _class_count_ratio(record, class_id)
+            row[f"{split}_count"] = count
+            row[f"{split}_ratio"] = round(ratio, 4)
+            if split == "train":
+                train_ratio = ratio
+        if "val_ratio" in row and train_ratio is not None:
+            row["val_minus_train"] = round(float(row["val_ratio"]) - train_ratio, 4)
+        if "test_ratio" in row and train_ratio is not None:
+            row["test_minus_train"] = round(float(row["test_ratio"]) - train_ratio, 4)
+        if "train" in by_split:
+            weight = train_weights.get(int(class_id))
+            row["suggested_weight"] = None if weight is None else round(float(weight), 4)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def split_summary_frame(records: Sequence[dict[str, Any]]) -> pd.DataFrame:
+    """每个划分一行总览。"""
+    rows = []
+    for record in records:
+        imbalance = record.get("imbalance")
+        samples_per_image = record.get("samples_per_image")
+        rows.append(
+            {
+                "split": record["split"],
+                "n_samples": record["n_samples"],
+                "n_positive": record["n_positive"],
+                "n_background": record["n_background"],
+                "n_images": record["n_images"],
+                "samples_per_image": None
+                if samples_per_image is None
+                else round(float(samples_per_image), 4),
+                "n_classes_present": record["n_classes_present"],
+                "imbalance": None if imbalance is None else round(float(imbalance), 4),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def geometry_summary_frame(records: Sequence[dict[str, Any]]) -> pd.DataFrame:
+    """每个划分一行框几何摘要。没有几何量时仍保留划分名。"""
+    rows = [_geometry_row(record) for record in records]
+    return pd.DataFrame(rows)
+
+
+def render_class_distribution_chart(frame: pd.DataFrame) -> Optional[np.ndarray]:
+    """画出各类在已有划分上的占比。类别过多或没有占比列时返回空。
+
+    Args:
+        frame: :func:`class_distribution_frame` 返回的表。
+
+    Returns:
+        RGB uint8 图。画不出时返回 ``None``。
+    """
+    ratio_columns = [
+        f"{split}_ratio" for split in _SPLIT_ORDER if f"{split}_ratio" in frame.columns
+    ]
+    if frame.empty or not ratio_columns or len(frame) > MAX_CHART_CLASSES:
+        return None
+    ensure_agg_backend()
+    import matplotlib.pyplot as plt
+
+    labels = [str(name) for name in frame["class_name"]]
+    x = np.arange(len(labels))
+    width = 0.8 / len(ratio_columns)
+    fig, axis = plt.subplots(figsize=(max(6.4, 0.55 * len(labels) + 1.6), 4.8))
+    offset = (len(ratio_columns) - 1) / 2.0
+    for index, column in enumerate(ratio_columns):
+        split = column[: -len("_ratio")]
+        axis.bar(
+            x + (index - offset) * width,
+            frame[column],
+            width,
+            label=split,
+            color=_CHART_COLORS.get(split, "#4C78A8"),
+        )
+    axis.set_ylim(0.0, 1.0)
+    axis.set_ylabel("ratio")
+    axis.set_xticks(x)
+    axis.set_xticklabels(labels, rotation=30, ha="right", fontsize=8)
+    axis.legend(loc="upper right", fontsize=8)
+    fig.tight_layout()
+    return rgb_from_matplotlib_figure(fig)
+
+
+def _class_counts(table: pd.DataFrame, class_map: dict[int, str]) -> dict[int, int]:
+    """按训练 id 计数。映射里有、表里没有的类记 0。"""
+    counts = {int(class_id): 0 for class_id in class_map}
+    if table.empty or "class_id" not in table.columns:
+        return counts
+    for value in table["class_id"]:
+        class_id = _parse_original_class_id(value)
+        if class_id < 0:
+            continue
+        counts[class_id] = counts.get(class_id, 0) + 1
+    return counts
+
+
+def _union_class_ids(records: Sequence[dict[str, Any]]) -> list[int]:
+    """各划分出现过的训练 id，按编号排序。"""
+    class_ids: set[int] = set()
+    for record in records:
+        for entry in record.get("class_entries") or []:
+            class_ids.add(int(entry["class_id"]))
+    return sorted(class_ids)
+
+
+def _class_name_from_records(records: Sequence[dict[str, Any]], class_id: int) -> str:
+    """优先用训练集类名，否则用先出现的划分。"""
+    fallback = str(class_id)
+    for record in records:
+        for entry in record.get("class_entries") or []:
+            if int(entry["class_id"]) == int(class_id):
+                name = str(entry["class_name"])
+                if record.get("split") == "train":
+                    return name
+                fallback = name
+    return fallback
+
+
+def _class_count_ratio(record: dict[str, Any], class_id: int) -> tuple[int, float]:
+    """取出一个划分里某个类的人数和占比。"""
+    for entry in record.get("class_entries") or []:
+        if int(entry["class_id"]) == int(class_id):
+            return int(entry["count"]), float(entry["ratio"])
+    return 0, 0.0
+
+
+def _geometry_row(record: dict[str, Any]) -> dict[str, Any]:
+    """把一个划分的几何摘要收成一行。"""
+    row: dict[str, Any] = {
+        "split": record["split"],
+        "box_scale": record.get("box_scale"),
+        "min_side_px": record.get("min_side_px"),
+    }
+    geometry = record.get("geometry")
+    if not geometry:
+        return row
+    for key in ("p5", "p50", "p95"):
+        row[f"short_side_{key}"] = _round_optional(geometry["short_side_px"].get(key))
+        row[f"aspect_{key}"] = _round_optional(geometry["aspect"].get(key))
+        row[f"area_{key}"] = _round_optional(geometry["area_px"].get(key))
+    for bin_key, count in (geometry.get("short_side_bins") or {}).items():
+        row[f"short_side_{bin_key}"] = int(count)
+    row["clip_ratio"] = _round_optional(geometry.get("clip_ratio"))
+    return row
+
+
+def _round_optional(value: Optional[float]) -> Optional[float]:
+    """空值保持为空，其余保留四位小数。"""
+    if value is None:
+        return None
+    return round(float(value), 4)
+
+
+def _overview_lines(split: dict[str, Any]) -> list[str]:
+    """有样本总览字段时写一行规模。"""
+    if "n_samples" not in split:
+        return []
+    imbalance = split.get("imbalance")
+    per_image = split.get("samples_per_image")
+    return [
+        (
+            f"样本 {split['n_samples']}  正样本 {split['n_positive']}  "
+            f"背景 {split['n_background']}  图像 {split['n_images']}  "
+            f"每图 {_fmt_num(per_image)}  类别 {split['n_classes_present']}  "
+            f"不均衡 {_fmt_num(imbalance)}"
+        )
+    ]
+
+
+def _geometry_lines(split: dict[str, Any]) -> list[str]:
+    """有保留框几何时写短边、宽高比、面积和外扩出界比例。"""
+    geometry = split.get("geometry")
+    if not geometry:
+        return []
+    short = geometry["short_side_px"]
+    aspect = geometry["aspect"]
+    area = geometry["area_px"]
+    clip_ratio = geometry.get("clip_ratio")
+    clip_text = _fmt_num(None if clip_ratio is None else 100.0 * float(clip_ratio))
+    lines = [
+        (
+            f"短边  p5={_fmt_num(short.get('p5'))}  p50={_fmt_num(short.get('p50'))}  "
+            f"p95={_fmt_num(short.get('p95'))}  "
+            f"宽高比 p50={_fmt_num(aspect.get('p50'))}  "
+            f"面积 p50={_fmt_num(area.get('p50'))}  "
+            f"外扩出界 {clip_text}%"
+        )
+    ]
+    bins = geometry.get("short_side_bins") or {}
+    parts = [f"{label} {bins.get(key, 0)}" for key, label, _lower, _upper in SHORT_SIDE_BINS]
+    lines.append("短边分箱  " + "  ".join(parts))
+    return lines
