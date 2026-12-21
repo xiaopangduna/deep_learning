@@ -10,8 +10,6 @@
 
 from typing import Optional
 
-from torch.utils.data import DataLoader
-
 from ..dataset.image_classifier import ImageClassifierDataset
 from .base import BaseDataModule
 
@@ -78,7 +76,7 @@ class ImageClassifierDataModule(BaseDataModule):
             background_iou: 背景块与禁区的重叠达到该值则重抽。重叠含 IoU 和互相覆盖的比例。
             cache_labels: 为 True 时读写分类样本表 cache。False 时每次现场建表。
             cache_dir: cache 目录。None 时使用默认目录。
-            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch 和 worker。
+            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch、worker 和 sampler_cfg。
         """
         super().__init__(**kwargs)
         self.key_map = key_map
@@ -147,11 +145,9 @@ class ImageClassifierDataModule(BaseDataModule):
         Returns:
             不打乱，batch 与训练相同。
         """
-        return DataLoader(
+        return self._make_dataloader(
             self.pred_dataset,
-            batch_size=self.batch_size,
-            shuffle=False,
-            num_workers=self.num_workers,
+            self.DEFAULT_EVAL_SAMPLER_CFG,
             collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
         )
 

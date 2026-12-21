@@ -68,10 +68,10 @@ data:
   init_args:
     box_scale: 1.0
     min_side_px: 128
-    train_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye/train_v302.csv]
-    val_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye/test_v302.csv]
-    test_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye/test_v302.csv]
-    predict_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye/test_v302.csv]
+    train_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/train_v302.csv]
+    val_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
+    test_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
+    predict_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
     key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     predict_key_map : {"img_path": "path_img", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     # background_ratio: 1.0 # 背景比例,这个得结合background，如果不设置，则实际没有背景，因为训练集和验证集没有背景，所以需要设置背景比例为1.0，这样在训练集和验证集就会生成背景，然后进行训练和验证。
@@ -80,6 +80,12 @@ data:
     class_groups:
       0: [0]
       1: [2]
+    sampler_cfg:
+      class_path: lovely_deep_learning.sampler.ClassWeightedRandomSampler
+      init_args:
+        class_sample_prob: [0.5, 0.5]
+        num_samples: null
+        replacement: true
 
     # 暂不使用 mean/std 标准化，仅 ToDtype(scale=true) 除以 255 到 [0,1]
     # norm_mean : [0.449]  # 单通道；须与 transform 中 Normalize 一致（ImageNet RGB 均值近似）

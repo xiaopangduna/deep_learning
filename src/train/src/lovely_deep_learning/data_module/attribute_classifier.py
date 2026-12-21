@@ -10,8 +10,6 @@
 
 from typing import Optional, Sequence
 
-from torch.utils.data import DataLoader
-
 from ..dataset.attribute_classifier import AttributeFromDetectBoxDataset
 from .base import BaseDataModule
 
@@ -63,7 +61,7 @@ class AttributeFromDetectBoxDataModule(BaseDataModule):
             predict_key_map: 预测表的列名映射。None 用数据集默认映射。
             norm_mean: 可视化反归一化的均值。None 表示跳过。
             norm_std: 与 norm_mean 对应的方差。
-            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch 和 worker。
+            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch、worker 和 sampler_cfg。
         """
         super().__init__(**kwargs)
         self.attribute_columns = None if attribute_columns is None else list(attribute_columns)
@@ -121,11 +119,9 @@ class AttributeFromDetectBoxDataModule(BaseDataModule):
         Returns:
             不打乱，batch 与训练相同。
         """
-        return DataLoader(
+        return self._make_dataloader(
             self.pred_dataset,
-            batch_size=self.batch_size,
-            shuffle=False,
-            num_workers=self.num_workers,
+            self.DEFAULT_EVAL_SAMPLER_CFG,
             collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
         )
 

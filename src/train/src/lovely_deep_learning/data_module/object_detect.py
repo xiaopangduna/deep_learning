@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from torch.utils.data import DataLoader
 
 from ..dataset.object_detect import ObjectDetectDataset
 from ..utils.sample_filter import load_map_class_id_to_class_name_from_csv
@@ -68,7 +67,7 @@ class ObjectDetectDataModule(BaseDataModule):
             mosaic: 训练集拼图概率，0 到 1。验证、测试、预测固定为 0。
             mosaic_size: 拼图前每张图的长边。
             channels: 读图通道数，1 或 3。
-            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch 和 worker。
+            **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch、worker 和 sampler_cfg。
         """
         super().__init__(**kwargs)
         self.key_map = key_map
@@ -124,10 +123,10 @@ class ObjectDetectDataModule(BaseDataModule):
         Returns:
             不打乱。collate 写入 img；有标注时写入 batch_idx。
         """
-        return DataLoader(
+        return self._make_dataloader(
             self.pred_dataset,
+            self.DEFAULT_EVAL_SAMPLER_CFG,
             collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
-            **self._dataloader_kwargs(shuffle=False),
         )
 
     @staticmethod

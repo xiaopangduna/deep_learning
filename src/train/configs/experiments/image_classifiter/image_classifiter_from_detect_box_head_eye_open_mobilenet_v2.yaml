@@ -1,9 +1,10 @@
-# 人头性别框级分类。数据 tmp/dataset/head-sex（CelebA + LFWA），class_id 已是 0/1。
-#   python scripts/train.py fit --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_sex_mobilenet_v3.yaml
-# 结构同 configs/models/mobilenet_v3_large.yaml，IMAGENET1K_V1 预训练，分类头最后一层 2 维。
+# 人/车框级分类。CSV 保留全部 COCO 类别；人和车、短边过滤在 Dataset 里做。
+#   python scripts/yolo_to_box_crop_csv.py --train-csv datasets/COCO/train.csv --val-csv datasets/COCO/val.csv --out-dir datasets/COCO_class
+#   python scripts/train.py fit --config configs/experiments/box_crop_person_car_COCO.yaml
+# 模型、损失、指标沿用 ImageClassifierModule。分类头输出 2 类。
 
 trainer:
-  max_epochs: 30 # 随机初始化500，微调50
+  max_epochs: 50 # 随机初始化500，微调50
   accelerator: auto
   accumulate_grad_batches: 8
   callbacks:
@@ -53,7 +54,7 @@ trainer:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
-        name: image_classifiter_from_detect_box_head_sex_mobilenet_v3
+        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002  
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler
@@ -66,16 +67,11 @@ data:
   class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule
   init_args:
     box_scale: 1.0
-    min_side_px: 90
-    train_csv_paths:
-      - tmp/dataset/head-sex/celeba_train.csv
-    val_csv_paths:
-      - tmp/dataset/head-sex/celeba_val_celeba_test.csv
-    test_csv_paths:
-      - tmp/dataset/head-sex/celeba_val_celeba_test.csv
-      - tmp/dataset/head-sex/lfwa.csv
-    predict_csv_paths:
-      - tmp/dataset/head-sex/celeba_val_celeba_test.csv
+    min_side_px: 128
+    train_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/train_v302.csv]
+    val_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
+    test_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
+    predict_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
     key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     predict_key_map : {"img_path": "path_img", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     # background_ratio: 1.0 # 背景比例,这个得结合background，如果不设置，则实际没有背景，因为训练集和验证集没有背景，所以需要设置背景比例为1.0，这样在训练集和验证集就会生成背景，然后进行训练和验证。
@@ -83,13 +79,13 @@ data:
     # 原始 class_id 合并成训练标签。键须为 0..组数-1；未列出的原始类丢掉。
     class_groups:
       0: [0]
-      1: [1]
+      1: [2]
 
-    # ImageNet RGB，须与 transform 中 Normalize 一致（预训练 MobileNetV3-Large）
-    norm_mean : [0.485, 0.456, 0.406]
-    norm_std : [0.229, 0.224, 0.225]
+    # 暂不使用 mean/std 标准化，仅 ToDtype(scale=true) 除以 255 到 [0,1]
+    # norm_mean : [0.449]  # 单通道；须与 transform 中 Normalize 一致（ImageNet RGB 均值近似）
+    # norm_std : [0.226]  # 单通道；须与 transform 中 Normalize 一致
     batch_size: 64
-    num_workers: 2  # nproc 查看cpu核心数;先单核找到最大的batch_size，然后batch_size减少，提高num_workers,num_workers可以先用一半的cpu核心数
+    num_workers: 8  # nproc 查看cpu核心数;先单核找到最大的batch_size，然后batch_size减少，提高num_workers,num_workers可以先用一半的cpu核心数
     transform_train:
       class_path: torchvision.transforms.v2.Compose
       init_args:
@@ -104,14 +100,17 @@ data:
           - class_path: torchvision.transforms.v2.RandomHorizontalFlip
             init_args:
               p: 0.5
+          - class_path: torchvision.transforms.v2.Grayscale
+            init_args:
+              num_output_channels: 1
           - class_path: torchvision.transforms.v2.ToDtype
             init_args:
               dtype: torch.float32
               scale: true  # /255 → [0,1]
-          - class_path: torchvision.transforms.v2.Normalize
-            init_args:
-              mean: [0.485, 0.456, 0.406]
-              std: [0.229, 0.224, 0.225]
+          # - class_path: torchvision.transforms.v2.Normalize
+          #   init_args:
+          #     mean: [0.449]
+          #     std: [0.226]
 
     transform_val:
       class_path: torchvision.transforms.v2.Compose
@@ -124,14 +123,17 @@ data:
               center: true
               scaleup: true
               interpolation: 2
+          - class_path: torchvision.transforms.v2.Grayscale
+            init_args:
+              num_output_channels: 1
           - class_path: torchvision.transforms.v2.ToDtype
             init_args:
               dtype: torch.float32
               scale: true  # /255 → [0,1]
-          - class_path: torchvision.transforms.v2.Normalize
-            init_args:
-              mean: [0.485, 0.456, 0.406]
-              std: [0.229, 0.224, 0.225]
+          # - class_path: torchvision.transforms.v2.Normalize
+          #   init_args:
+          #     mean: [0.449]
+          #     std: [0.226]
 
 model:
   class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
@@ -143,14 +145,13 @@ model:
     lr_scheduler_cfg:
       class_path: torch.optim.lr_scheduler.CosineAnnealingLR
       init_args:
-        T_max: 30  # 一般等于max_epochs
+        T_max: 50  # 一般等于max_epochs
         eta_min: 1.0e-4 # 随机初始化1e-4,微调1e-4
     criterion:
       class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
       init_args:
         label_smoothing: 0.0
-        # 训练集短边≥90：class0 83810、class1 61726，n/(2*n_c)
-        weight: [0.868, 1.179]
+        weight: [0.316, 0.684]
     postprocess:
       class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor
       init_args:
@@ -161,19 +162,27 @@ model:
         num_classes: 2
         average: macro
     model_cfg:
-      model_name: mobilenet_v3_large
-      pretrained: true
+      model_name: mobilenet_v2
+      pretrained: True
       weight_loader:
         class_path: lovely_deep_learning.model.weight_loader.WeightLoader
         init_args:
           map_location: cpu
           strict: false
-          stages:
-            # 与 configs/models/mobilenet_v3_large.yaml 相同。IMAGENET1K_V1，分类头 1000 维不加载。
+          stages: 
+            # 与 configs/models/mobilenet_v2.yaml 相同
+            # IMAGENET1K_V1，Acc@1 71.878，验证短边 256
+            # - format: official
+            #   path: pretrained_models/mobilenet_v2-b0353104.pth
+            #   opts:
+            #     url: https://download.pytorch.org/models/mobilenet_v2-b0353104.pth
+            #     src_key_prefix: layers.
+            #     src_key_slice_start: 0
+            # IMAGENET1K_V2，Acc@1 72.154，验证短边 232
             - format: official
-              path: pretrained_models/mobilenet_v3_large-5c1a4163.pth
+              path: pretrained_models/mobilenet_v2-7ebf99e0.pth
               opts:
-                url: https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth
+                url: https://download.pytorch.org/models/mobilenet_v2-7ebf99e0.pth
                 src_key_prefix: layers.
                 src_key_slice_start: 0
           # # 剪枝后微调：在 stages 中追加或替换，例如::
@@ -183,7 +192,7 @@ model:
         class_path: lovely_deep_learning.export.base.BaseExporter
         init_args:
           onnx_cfg:
-            input_shape: [1, 3, 224, 224]
+            input_shape: [1, 1, 224, 224]
             path_save_onnx: null  # 如果不指定，则与pt同路径
             simplify: true
             cfg_for_torch_onnx_export:
@@ -209,7 +218,7 @@ model:
               iterative_steps: 1
 
       structure:
-        inputs: [{name: input, shape: [3, 224, 224]}]
+        inputs: [{name: input, shape: [1, 224, 224]}]
         outputs: [{name: classification, from: [classifier]}]
         layers:
           - name: features
@@ -217,56 +226,62 @@ model:
             module: torch.nn.Sequential
             children:
               - name: "0"
-                module: lovely_deep_learning.nn.mobilenet_v3.Conv2dNormActivation
-                args: {in_channels: 3, out_channels: 16, kernel_size: 3, stride: 2, bn_eps: 0.001, bn_momentum: 0.01, activation_layer: hswish}
+                module: lovely_deep_learning.nn.mobilenet_v2.Conv2dNormActivation
+                args: {in_channels: 1, out_channels: 32, kernel_size: 3, stride: 2, activation_layer: relu6}
               - name: "1"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 16, kernel: 3, expanded_channels: 16, out_channels: 16, use_se: false, use_hs: false, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 32, output_channels: 16, expand_ratio: 1, stride: 1}
               - name: "2"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 16, kernel: 3, expanded_channels: 64, out_channels: 24, use_se: false, use_hs: false, stride: 2, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 16, output_channels: 24, expand_ratio: 6, stride: 2}
               - name: "3"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 24, kernel: 3, expanded_channels: 72, out_channels: 24, use_se: false, use_hs: false, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 24, output_channels: 24, expand_ratio: 6, stride: 1}
               - name: "4"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 24, kernel: 5, expanded_channels: 72, out_channels: 40, use_se: true, use_hs: false, stride: 2, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 24, output_channels: 32, expand_ratio: 6, stride: 2}
               - name: "5"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 40, kernel: 5, expanded_channels: 120, out_channels: 40, use_se: true, use_hs: false, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 32, output_channels: 32, expand_ratio: 6, stride: 1}
               - name: "6"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 40, kernel: 5, expanded_channels: 120, out_channels: 40, use_se: true, use_hs: false, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 32, output_channels: 32, expand_ratio: 6, stride: 1}
               - name: "7"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 40, kernel: 3, expanded_channels: 240, out_channels: 80, use_se: false, use_hs: true, stride: 2, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 32, output_channels: 64, expand_ratio: 6, stride: 2}
               - name: "8"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 80, kernel: 3, expanded_channels: 200, out_channels: 80, use_se: false, use_hs: true, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 64, output_channels: 64, expand_ratio: 6, stride: 1}
               - name: "9"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 80, kernel: 3, expanded_channels: 184, out_channels: 80, use_se: false, use_hs: true, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 64, output_channels: 64, expand_ratio: 6, stride: 1}
               - name: "10"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 80, kernel: 3, expanded_channels: 184, out_channels: 80, use_se: false, use_hs: true, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 64, output_channels: 64, expand_ratio: 6, stride: 1}
               - name: "11"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 80, kernel: 3, expanded_channels: 480, out_channels: 112, use_se: true, use_hs: true, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 64, output_channels: 96, expand_ratio: 6, stride: 1}
               - name: "12"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 112, kernel: 3, expanded_channels: 672, out_channels: 112, use_se: true, use_hs: true, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 96, output_channels: 96, expand_ratio: 6, stride: 1}
               - name: "13"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 112, kernel: 5, expanded_channels: 672, out_channels: 160, use_se: true, use_hs: true, stride: 2, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 96, output_channels: 96, expand_ratio: 6, stride: 1}
               - name: "14"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 160, kernel: 5, expanded_channels: 960, out_channels: 160, use_se: true, use_hs: true, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 96, output_channels: 160, expand_ratio: 6, stride: 2}
               - name: "15"
-                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
-                args: {input_channels: 160, kernel: 5, expanded_channels: 960, out_channels: 160, use_se: true, use_hs: true, stride: 1, dilation: 1}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 160, output_channels: 160, expand_ratio: 6, stride: 1}
               - name: "16"
-                module: lovely_deep_learning.nn.mobilenet_v3.Conv2dNormActivation
-                args: {in_channels: 160, out_channels: 960, kernel_size: 1, stride: 1, bn_eps: 0.001, bn_momentum: 0.01, activation_layer: hswish}
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 160, output_channels: 160, expand_ratio: 6, stride: 1}
+              - name: "17"
+                module: lovely_deep_learning.nn.mobilenet_v2.InvertedResidual
+                args: {input_channels: 160, output_channels: 320, expand_ratio: 6, stride: 1}
+              - name: "18"
+                module: lovely_deep_learning.nn.mobilenet_v2.Conv2dNormActivation
+                args: {in_channels: 320, out_channels: 1280, kernel_size: 1, stride: 1, activation_layer: relu6}
 
           - name: avgpool
             from: [features]
@@ -280,7 +295,5 @@ model:
             from: [flatten]
             module: torch.nn.Sequential
             children:
-              - {name: "0", module: torch.nn.Linear, args: {in_features: 960, out_features: 1280}}
-              - {name: "1", module: torch.nn.Hardswish, args: {inplace: true}}
-              - {name: "2", module: torch.nn.Dropout, args: {p: 0.2, inplace: true}}
-              - {name: "3", module: torch.nn.Linear, args: {in_features: 1280, out_features: 2}}
+              - {name: "0", module: torch.nn.Dropout, args: {p: 0.2}}
+              - {name: "1", module: torch.nn.Linear, args: {in_features: 1280, out_features: 2}}
