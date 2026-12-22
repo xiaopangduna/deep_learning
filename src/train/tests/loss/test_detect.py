@@ -23,9 +23,28 @@ from lovely_deep_learning.loss.object_detect import (
     _dist2bbox,
     _dfl_decode,
     build_flat_anchor_points_and_strides_from_multiscale_feats,
+    group_flat_v8_rows_per_image_by_batch_id,
 )
 
 _YOLO_PT = Path(__file__).resolve().parents[2] / "pretrained_models" / "yolov8n.pt"
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_target_grouping_preserves_order_and_padding(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    device = torch.device(device)
+    ids = torch.tensor([3, 0, 3, 1, 0, 3], device=device)
+    values = torch.arange(30, device=device, dtype=torch.float32).reshape(6, 5)
+    rows = torch.cat((ids[:, None], values), dim=1)
+    expected = torch.zeros(5, 3, 5, device=device)
+    for image_id in range(5):
+        matches = values[ids == image_id]
+        expected[image_id, :len(matches)] = matches
+    torch.testing.assert_close(
+        group_flat_v8_rows_per_image_by_batch_id(rows, 5, device), expected
+    )
+    assert group_flat_v8_rows_per_image_by_batch_id(rows[:0], 5, device).shape == (5, 0, 5)
 
 
 def test_ciou_matches_ultralytics_bbox_iou_xyxy():

@@ -106,6 +106,29 @@ def test_ObjectDetectDataset_init():
     assert "object_label_path" in dataset.sample_path_table.columns
 
 
+def test_buffer_mosaic_decodes_only_new_primary_images(monkeypatch):
+    dataset = ObjectDetectDataset(
+        csv_paths=PATH_CSV, key_map=KEY_MAP, mosaic=1.0, mosaic_size=64,
+        channels=1, mosaic_buffer_sampling=True,
+    )
+    reads = []
+    imread = cv2.imread
+
+    def track_read(path, flag):
+        reads.append(path)
+        return imread(path, flag)
+
+    monkeypatch.setattr(cv2, "imread", track_read)
+    dataset.max_buffer = 2
+    for index in range(3):
+        image, target = dataset[index]
+        assert image["img_path"] == dataset.sample_path_table["img_path"].iloc[index]
+        assert len(reads) == index + 1
+        assert len(target["cls_tv_transformed"]) == len(target["bboxes_xyxy_abs_tv_transformed"])
+    assert dataset.buffer == [1, 2]
+    assert dataset.ims[0] is None
+
+
 def test_ObjectDetectDataset_init_without_label():
     dataset = ObjectDetectDataset(csv_paths=PATH_CSV_WITHOUT_LABEL, key_map=PREDICT_KEY_MAP,
                                   transform=None, map_class_id_to_class_name=MAP_CLASS_ID_TO_CLASS_NAME)

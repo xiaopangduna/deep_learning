@@ -80,6 +80,7 @@ class ObjectDetectDataset(ImageDataset):
         channels: int = 3,
         stack_images: bool = False,
         pack_targets: bool = False,
+        mosaic_buffer_sampling: bool = False,
     ):
         """读入图像表，有标签列时记下标签路径。
 
@@ -93,6 +94,7 @@ class ObjectDetectDataset(ImageDataset):
             batch_size: 训练图像缓冲按 batch 的倍数估算容量。
             mosaic: 拼图概率，须在 0 到 1 之间。
             mosaic_size: 拼图前每张图的长边像素。
+            mosaic_buffer_sampling: 从当前 worker 的缩放图缓冲中有放回抽取三张辅图。
             channels: 读图通道数，1 或 3。
 
         Raises:
@@ -120,6 +122,7 @@ class ObjectDetectDataset(ImageDataset):
         self.mosaic_size = int(mosaic_size)
         self.stack_images = stack_images
         self.pack_targets = pack_targets
+        self.mosaic_buffer_sampling = mosaic_buffer_sampling
         self.image_channels = int(channels)
         self._has_label = "object_label_path" in self.sample_path_table.columns
         self._img_paths: list[str] | None = None
@@ -388,12 +391,16 @@ class ObjectDetectDataset(ImageDataset):
 
     def _item_mosaic(self, index: int):
         """抽四张原始图拼成一张，再交给单样本 transform。"""
-        n = max(len(self), 1)
-        indices = [index] + [random.randint(0, n - 1) for _ in range(3)]
-        images: list[np.ndarray] = []
-        boxes_list: list[np.ndarray] = []
-        cls_list: list[np.ndarray] = []
-        for j in indices:
+        # 先加载主图，保证首次拼图时缓冲池也有可用图片。
+        main, _, main_cls, main_boxes = self.load_raw(index)
+        if self.mosaic_buffer_sampling:
+            extras = random.choices(self.buffer, k=3)
+        else:
+            extras = [random.randrange(len(self)) for _ in range(3)]
+        images = [main]
+        boxes_list = [main_boxes]
+        cls_list = [main_cls]
+        for j in extras:
             im, _hw, cls_j, xyxy_j = self.load_raw(j)
             images.append(im)
             boxes_list.append(xyxy_j)

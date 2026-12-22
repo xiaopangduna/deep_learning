@@ -262,14 +262,19 @@ def group_flat_v8_rows_per_image_by_batch_id(
     if nl == 0:
         return torch.zeros(batch_size, 0, ne - 1, device=device)
 
-    i = targets[:, 0]
-    _, counts = i.unique(return_counts=True)
-    counts = counts.to(dtype=torch.int32)
-    out = torch.zeros(batch_size, counts.max(), ne - 1, device=device)
-    for j in range(batch_size):
-        matches = i == j
-        if n := matches.sum():
-            out[j, :n] = targets[matches, 1:]
+    image_ids = targets[:, 0].long()
+    # Stable sorting preserves the original box order for each image.
+    order = image_ids.argsort(stable=True)
+    sorted_ids = image_ids[order]
+    boundaries = torch.searchsorted(
+        sorted_ids, torch.arange(batch_size + 1, device=device)
+    )
+    counts = boundaries.diff()
+    # The dynamic output shape needs one scalar read instead of one per image.
+    max_count = int(counts.max())
+    out = torch.zeros(batch_size, max_count, ne - 1, device=device)
+    positions = torch.arange(nl, device=device) - boundaries[sorted_ids]
+    out[sorted_ids, positions] = targets[order, 1:].to(out.dtype)
     return out
 
 
