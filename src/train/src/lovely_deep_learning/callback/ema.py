@@ -59,6 +59,7 @@ class ModelEMACallback(pl.Callback):
         self.tau = int(tau)
         self.updates = 0
         self.ema: nn.Module | None = None
+        self._update_tensors: tuple[list[torch.Tensor], list[torch.Tensor]] | None = None
         self._backup: dict[str, torch.Tensor] | None = None
         self._pending: dict[str, Any] | None = None
 
@@ -86,6 +87,7 @@ class ModelEMACallback(pl.Callback):
         model = getattr(pl_module, "model", None)
         if not isinstance(model, nn.Module):
             raise TypeError("ModelEMACallback 要求 pl_module.model 为 nn.Module")
+        self._update_tensors = None
         self.ema = copy.deepcopy(model)
         self.ema.eval()
         for parameter in self.ema.parameters():
@@ -96,6 +98,9 @@ class ModelEMACallback(pl.Callback):
             if ema_state:
                 self.ema.load_state_dict(ema_state)
             self._pending = None
+
+    def on_fit_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        self._update_tensors = None
 
     def on_train_batch_start(
         self,
@@ -202,6 +207,7 @@ class ModelEMACallback(pl.Callback):
             state_dict: :meth:`state_dict` 导出的状态。影子模型尚未建立时先记下，
                 等 :meth:`on_fit_start` 再装入。
         """
+        self._update_tensors = None
         if self.ema is None:
             self._pending = dict(state_dict)
             return
@@ -216,14 +222,16 @@ class ModelEMACallback(pl.Callback):
         assert self.ema is not None
         self.updates += 1
         decay = self.decay_at(self.updates)
-        model_state = model.state_dict()
-        ema_values = []
-        model_values = []
-        for key, value in self.ema.state_dict().items():
-            if not value.is_floating_point():
-                continue
-            ema_values.append(value)
-            model_values.append(model_state[key].detach())
+        if self._update_tensors is None:
+            # 首次更新时模型已完成设备和内存布局转换，缓存参数及浮点缓冲区引用。
+            model_state = model.state_dict(keep_vars=True)
+            ema_state = self.ema.state_dict(keep_vars=True)
+            keys = [key for key, value in ema_state.items() if value.is_floating_point()]
+            self._update_tensors = (
+                [ema_state[key] for key in keys],
+                [model_state[key] for key in keys],
+            )
+        ema_values, model_values = self._update_tensors
         if ema_values:
             torch._foreach_lerp_(ema_values, model_values, 1.0 - decay)
 
@@ -240,4 +248,5 @@ class ModelEMACallback(pl.Callback):
         if self._backup is None:
             return
         pl_module.model.load_state_dict(self._backup)
+        self._update_tensors = None
         self._backup = None

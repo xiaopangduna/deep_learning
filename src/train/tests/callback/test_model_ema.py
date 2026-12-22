@@ -58,3 +58,27 @@ def test_ema_swap_and_restore_roundtrip():
     assert float(student.weight) == 5.0
     cb.on_train_batch_start(trainer, pl_module, None, 0)  # type: ignore[arg-type]
     assert float(student.weight) == 9.0
+
+
+@torch.no_grad()
+def test_ema_cached_updates_match_reference_after_resume():
+    student = nn.BatchNorm2d(3)
+    module = SimpleNamespace(model=student)
+    cb = ModelEMACallback(decay=0.9, tau=2)
+    cb.on_fit_start(None, module)
+    expected = {key: value.clone() for key, value in student.state_dict().items()}
+    for step in range(1, 5):
+        if step == 3:
+            checkpoint = cb.state_dict()
+            cb = ModelEMACallback(decay=0.9, tau=2)
+            cb.load_state_dict(checkpoint)
+            cb.on_fit_start(None, module)
+        student.weight.add_(0.5)
+        student.running_mean.add_(1)
+        student.num_batches_tracked.add_(1)
+        for key, value in student.state_dict().items():
+            if value.is_floating_point():
+                expected[key].lerp_(value, 1 - cb.decay_at(step))
+        cb._update(student)
+        assert cb.updates == step
+        torch.testing.assert_close(cb.ema.state_dict(), expected)

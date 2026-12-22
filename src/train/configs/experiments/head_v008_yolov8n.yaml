@@ -18,7 +18,8 @@ trainer:
   accelerator: auto
   devices: 1
   precision: 16-mixed
-  deterministic: true
+  deterministic: false
+  benchmark: true
   accumulate_grad_batches: 1
   callbacks:
     - class_path: lovely_deep_learning.callback.ema.ModelEMACallback
