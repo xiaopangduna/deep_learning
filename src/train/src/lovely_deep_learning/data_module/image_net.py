@@ -289,6 +289,8 @@ class ImageNetDataModule(ImageClassifierDataModule):
         transform_predict=None,
         batch_size: int = 32,
         num_workers: int = 4,
+        prefetch_factor: int = 4,
+        persistent_workers: bool = False,
         key_map=None,
         predict_key_map=None,
         norm_mean=None,
@@ -344,6 +346,8 @@ class ImageNetDataModule(ImageClassifierDataModule):
             transform_predict=transform_predict,
             batch_size=batch_size,
             num_workers=num_workers,
+            prefetch_factor=prefetch_factor,
+            persistent_workers=persistent_workers,
         )
         self.dataset_dir = Path(dataset_dir)
 

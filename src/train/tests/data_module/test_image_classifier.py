@@ -176,3 +176,61 @@ def test_ImageClassifierDataModule_predict_dataloader():
     assert "img" in net_in
     assert net_in["img"].shape == (BATCH_SIZE, 3, 224, 224)
     assert net_out == {}
+
+
+def test_persistent_workers_and_background_ratio_guard():
+    import pytest
+    from lovely_deep_learning.data_module.base import _default_worker_init_fn
+
+    dm = ImageClassifierDataModule(
+        train_csv_paths=PATH_TRAIN_CSV_PATHS,
+        val_csv_paths=PATH_TRAIN_CSV_PATHS,
+        test_csv_paths=PATH_TRAIN_CSV_PATHS,
+        predict_csv_paths=PATH_PREDICT_CSV_PATHS,
+        transform_train=TRANSFORM_TRAIN,
+        transform_val=TRANSFORM_TRAIN,
+        batch_size=BATCH_SIZE,
+        num_workers=2,
+        prefetch_factor=3,
+        persistent_workers=True,
+        key_map=KEY_MAP,
+        predict_key_map=PREDICT_KEY_MAP,
+    )
+    dm.setup(None)
+    train_loader = dm.train_dataloader()
+    val_loader = dm.val_dataloader()
+    pred_loader = dm.predict_dataloader()
+    assert train_loader.persistent_workers is True
+    assert train_loader.prefetch_factor == 3
+    assert train_loader.worker_init_fn is _default_worker_init_fn
+    assert val_loader.persistent_workers is False
+    assert pred_loader.persistent_workers is False
+
+    with pytest.raises(ValueError, match="persistent_workers"):
+        ImageClassifierDataModule(
+            train_csv_paths=PATH_TRAIN_CSV_PATHS,
+            val_csv_paths=PATH_TRAIN_CSV_PATHS,
+            test_csv_paths=PATH_TRAIN_CSV_PATHS,
+            predict_csv_paths=PATH_PREDICT_CSV_PATHS,
+            transform_train=TRANSFORM_TRAIN,
+            transform_val=TRANSFORM_TRAIN,
+            batch_size=BATCH_SIZE,
+            num_workers=2,
+            persistent_workers=True,
+            background_ratio=0.2,
+            key_map=KEY_MAP,
+        )
+
+    with pytest.raises(ValueError, match="prefetch_factor"):
+        ImageClassifierDataModule(
+            train_csv_paths=PATH_TRAIN_CSV_PATHS,
+            val_csv_paths=PATH_TRAIN_CSV_PATHS,
+            test_csv_paths=PATH_TRAIN_CSV_PATHS,
+            predict_csv_paths=PATH_PREDICT_CSV_PATHS,
+            transform_train=TRANSFORM_TRAIN,
+            transform_val=TRANSFORM_TRAIN,
+            batch_size=BATCH_SIZE,
+            num_workers=2,
+            prefetch_factor=0,
+            key_map=KEY_MAP,
+        )

@@ -30,7 +30,10 @@ class BaseModule(pl.LightningModule):
     Methods:
         configure_optimizers: 按 class_path 实例化单个优化器和单个学习率调度。
         on_train_epoch_start: 取 batch 前调用训练集的 refresh_sample_path_table。
-        forward: 把单张量 batch 交给 StructureNet。
+        on_validation_start: CUDA 且打开 channels_last 时把权重转成 NHWC。
+        on_test_start: CUDA 且打开 channels_last 时把权重转成 NHWC。
+        on_predict_start: CUDA 且打开 channels_last 时把权重转成 NHWC。
+        forward: 把单张量 batch 交给 StructureNet，CUDA 且打开 channels_last 时转为 NHWC。
         training_step: 记录 train_loss。训练步不做后处理。
         validation_step: 记录 val_loss，返回后处理结果和标注。
         test_step: 记录 test_loss，返回后处理结果和标注。
@@ -46,6 +49,7 @@ class BaseModule(pl.LightningModule):
         criterion: 损失模块。
         postprocess: 后处理模块。
         metrics: 指标模块。
+        channels_last: 为 True 且在 CUDA 上时，权重和输入使用 NHWC。
 
     Note:
         batch 是 (net_in, net_out)。分类的 net_in 是已堆叠图像的字典，
@@ -67,6 +71,9 @@ class BaseModule(pl.LightningModule):
         criterion: Any = None,
         postprocess: Any = None,
         metrics: Any = None,
+        channels_last: bool = False,
+        batch_transform_train: Any = None,
+        batch_transform_eval: Any = None,
     ) -> None:
         """校验并挂上 YAML 注入的网络、优化器和训练组件。
 
@@ -77,6 +84,7 @@ class BaseModule(pl.LightningModule):
             criterion: 损失模块。
             postprocess: 后处理模块。
             metrics: 指标模块。
+            channels_last: 为 True 且在 CUDA 上时，权重和输入使用 NHWC。
 
         Raises:
             ValueError: model_cfg 未配置。
@@ -119,10 +127,19 @@ class BaseModule(pl.LightningModule):
         self.criterion = criterion
         self.postprocess = postprocess
         self.metrics = metrics
+        self.channels_last = bool(channels_last)
+        self.batch_transform_train = batch_transform_train
+        self.batch_transform_eval = batch_transform_eval
+
+    def _apply_channels_last(self) -> None:
+        """CUDA 且开启 channels_last 时，把四维权重与缓冲转为 NHWC。"""
+        if self.channels_last and self.device.type == "cuda":
+            self.to(memory_format=torch.channels_last)
 
     def configure_optimizers(self):
         """按 class_path 实例化单个优化器和单个学习率调度。
 
+        channels_last 且当前设备为 CUDA 时，先把权重转成 NHWC。
         优化范围是本模块全部 requires_grad 参数。
         调度器的第一个构造参数是这个优化器，按 epoch 调用 step。
         只有 ReduceLROnPlateau 才写入 monitor，监控 train_loss。
@@ -130,6 +147,8 @@ class BaseModule(pl.LightningModule):
         Returns:
             Lightning 所需的 optimizer 与 lr_scheduler 配置。
         """
+        # 权重先转成 NHWC，再交给优化器，避免优化器握着旧参数或 state 布局不一致。
+        self._apply_channels_last()
         optimizer = instantiate_class(
             filter(lambda p: p.requires_grad, self.parameters()),
             self.optimizer_cfg,
@@ -153,8 +172,22 @@ class BaseModule(pl.LightningModule):
             return
         dataset.refresh_sample_path_table()
 
+    def on_validation_start(self) -> None:
+        """独立验证不会调用 configure_optimizers，在此确保 CUDA 权重为 NHWC。"""
+        self._apply_channels_last()
+
+    def on_test_start(self) -> None:
+        """独立测试不会调用 configure_optimizers，在此确保 CUDA 权重为 NHWC。"""
+        self._apply_channels_last()
+
+    def on_predict_start(self) -> None:
+        """独立预测不会调用 configure_optimizers，在此确保 CUDA 权重为 NHWC。"""
+        self._apply_channels_last()
+
     def forward(self, x: torch.Tensor) -> Any:
         """把单张量 batch 包成列表后交给 StructureNet。
+
+        CUDA 且打开 channels_last 时先把四维输入转成 NHWC。
 
         Args:
             x: 模型输入。
@@ -162,6 +195,8 @@ class BaseModule(pl.LightningModule):
         Returns:
             StructureNet 的输出。
         """
+        if self.channels_last and x.ndim == 4 and x.device.type == "cuda":
+            x = x.contiguous(memory_format=torch.channels_last)
         return self.model([x])
 
     def training_step(self, batch, batch_idx):
@@ -238,7 +273,7 @@ class BaseModule(pl.LightningModule):
             含 metric_preds 的字典。
         """
         net_in, _net_out = batch
-        imgs = model_float_images(stack_batch_images(net_in))
+        imgs = self._prepare_batch_images(net_in, "predict")
         with torch.inference_mode():
             preds = self(imgs)
             metric_preds = self.postprocess.run(preds)
@@ -296,10 +331,18 @@ class BaseModule(pl.LightningModule):
             raise ValueError("prune 需要 --ckpt_path。")
         return self.model.pruner.prune(self.model, ckpt_path=ckpt_path)
 
+    def _prepare_batch_images(self, net_in: Any, stage: str) -> torch.Tensor:
+        """取出批图像并在目标设备上执行可选的 batch_transform，最后确保为浮点张量。"""
+        imgs = stack_batch_images(net_in)
+        transform = self.batch_transform_train if stage == "train" else self.batch_transform_eval
+        if transform is not None:
+            imgs = transform(imgs)
+        return model_float_images(imgs)
+
     def _shared_step(self, batch: Any, stage: str) -> tuple[torch.Tensor, Any, Any, int]:
         """前向并算损失。验证和测试再做后处理并更新指标，训练步的 metric_preds 为 None。"""
         net_in, net_out = batch
-        imgs = model_float_images(stack_batch_images(net_in))
+        imgs = self._prepare_batch_images(net_in, stage)
         batch_size = imgs.shape[0]
         preds = self(imgs)
         loss = self.criterion(preds, net_out=net_out, net_in=net_in)

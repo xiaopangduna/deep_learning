@@ -7,6 +7,7 @@
 trainer:
   max_epochs: 600
   accelerator: auto
+  precision: bf16-mixed
   accumulate_grad_batches: 8
   callbacks:
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierDistributionCallback
@@ -72,8 +73,9 @@ data:
     norm_mean : [0.485, 0.456, 0.406]
     norm_std : [0.229, 0.224, 0.225]  
     batch_size: 128
-    # 实测 4 worker 约 9.8 it/s，8 worker 约 12.2 it/s。再高内存紧张，swap 已满。
-    num_workers: 8
+    # 紧凑零 COW 索引 + decode_image + uint8 IPC + GPU batch_transform 后，12 worker 实测 ~41.5 it/s（PSS ~6.9 GiB）。
+    num_workers: 12
+    persistent_workers: true
     transform_train:
       class_path: torchvision.transforms.v2.Compose
       init_args:
@@ -89,17 +91,6 @@ data:
             init_args:
               policy: IMAGENET
               interpolation: 2 # bilinear，对齐官方 ClassificationPresetTrain
-          - class_path: torchvision.transforms.v2.ToDtype
-            init_args:
-              dtype: torch.float
-              scale: true
-          - class_path: torchvision.transforms.v2.Normalize
-            init_args:
-              mean: [0.485, 0.456, 0.406]
-              std: [0.229, 0.224, 0.225]
-          - class_path: torchvision.transforms.v2.RandomErasing
-            init_args:
-              p: 0.2
     transform_val:
       class_path: torchvision.transforms.v2.Compose
       init_args:
@@ -111,6 +102,15 @@ data:
           - class_path: torchvision.transforms.v2.CenterCrop
             init_args:
               size: [224,224]
+        
+model:
+  class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
+  init_args:
+    channels_last: true
+    batch_transform_train:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
           - class_path: torchvision.transforms.v2.ToDtype
             init_args:
               dtype: torch.float
@@ -119,10 +119,24 @@ data:
             init_args:
               mean: [0.485, 0.456, 0.406]
               std: [0.229, 0.224, 0.225]
-        
-model:
-  class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
-  init_args:
+              inplace: true
+          - class_path: lovely_deep_learning.transform.BatchRandomErasing
+            init_args:
+              p: 0.2
+              inplace: true
+    batch_transform_eval:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
+          - class_path: torchvision.transforms.v2.ToDtype
+            init_args:
+              dtype: torch.float
+              scale: true
+          - class_path: torchvision.transforms.v2.Normalize
+            init_args:
+              mean: [0.485, 0.456, 0.406]
+              std: [0.229, 0.224, 0.225]
+              inplace: true
     optimizer_cfg:
       class_path: torch.optim.RMSprop
       init_args:

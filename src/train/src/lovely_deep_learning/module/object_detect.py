@@ -59,18 +59,16 @@ class ObjectDetectModule(BaseModule):
 
     Methods:
         configure_optimizers: SGD 三组或 MuSGD，线性 lrf 按 epoch 衰减。
-        forward: CUDA 且打开 channels_last 时把输入转成 NHWC。
         on_train_batch_start: 热身阶段插值学习率和动量。
         training_step: 记录未缩放的 train_loss，返回值乘梯度累积步数。
-        on_validation_start: 独立验证时合并 Conv 与 BN。
+        on_validation_start: 独立验证时合并 Conv 与 BN，并同步 channels_last。
         validation_step: 记录 val_loss，并记下 box、cls、dfl。
         on_validation_epoch_end: 记录验证 mAP 等分数。
-        on_test_start: 独立测试时合并 Conv 与 BN。
+        on_test_start: 独立测试时合并 Conv 与 BN，并同步 channels_last。
         test_step: 记录 test_loss，并记下 box、cls、dfl。
         on_test_epoch_end: 记录测试 mAP 等分数。
 
     Attributes:
-        channels_last: 为 True 且在 CUDA 上时，权重和输入使用 NHWC。
         yolo_param_groups: 为 True 时使用 YOLO 参数分组、热身和线性衰减。
         warmup_epochs: 热身轮数。
         warmup_bias_lr: bias 组热身起始学习率。
@@ -87,7 +85,6 @@ class ObjectDetectModule(BaseModule):
     def __init__(
         self,
         yolo_param_groups: bool = False,
-        channels_last: bool = False,
         warmup_epochs: float = 3.0,
         warmup_bias_lr: float = 0.1,
         warmup_momentum: float = 0.8,
@@ -95,20 +92,18 @@ class ObjectDetectModule(BaseModule):
         head_lr_gain: float = 3.0,
         **kwargs: Any,
     ) -> None:
-        """记下检测侧的通道格式、参数分组和热身参数。
+        """记下检测侧的参数分组和热身参数。
 
         Args:
             yolo_param_groups: 为 True 时使用 YOLO 参数分组、热身和线性衰减。
-            channels_last: 为 True 且在 CUDA 上时，权重和输入使用 NHWC。
             warmup_epochs: 热身轮数。按一整轮的 batch 数换算步数，至少 100 步。
             warmup_bias_lr: bias 组热身起始学习率。
             warmup_momentum: 热身起始动量。
             lrf: 线性衰减结束时的学习率系数。
             head_lr_gain: MuSGD 分类头学习率相对基础学习率的倍数。
-            **kwargs: 交给 BaseModule，包括 model_cfg、optimizer_cfg、lr_scheduler_cfg、损失、后处理和指标。
+            **kwargs: 交给 BaseModule，包括 model_cfg、optimizer_cfg、lr_scheduler_cfg、损失、后处理、指标和 channels_last。
         """
         super().__init__(**kwargs)
-        self.channels_last = bool(channels_last)
         self.yolo_param_groups = bool(yolo_param_groups)
         self.warmup_epochs = float(warmup_epochs)
         self.warmup_bias_lr = float(warmup_bias_lr)
@@ -132,8 +127,7 @@ class ObjectDetectModule(BaseModule):
             RuntimeError: SGD 分组里没有 bias。
         """
         # 权重先转成 NHWC，再交给优化器，避免优化器握着旧参数。
-        if self.channels_last and self.device.type == "cuda":
-            self.to(memory_format=torch.channels_last)
+        self._apply_channels_last()
         if not self.yolo_param_groups:
             return super().configure_optimizers()
         parsed = _class_path_cfg(self.optimizer_cfg)
@@ -183,20 +177,6 @@ class ObjectDetectModule(BaseModule):
             "optimizer": optimizer,
             "lr_scheduler": {"scheduler": scheduler, "interval": "epoch"},
         }
-
-    def forward(self, x: torch.Tensor) -> Any:
-        """CUDA 且打开 channels_last 时把输入转成 NHWC。
-
-        Args:
-            x: 模型输入。四维 CUDA 张量才会改内存格式。
-
-        Returns:
-            StructureNet 的输出。
-        """
-        # 输入和权重都是 NHWC 时，CUDA 卷积才走这条路径。
-        if self.channels_last and x.ndim == 4 and x.device.type == "cuda":
-            x = x.contiguous(memory_format=torch.channels_last)
-        return self.model([x])
 
     def on_train_batch_start(self, batch: Any, batch_idx: int) -> None:
         """热身阶段按步插值学习率和动量。
@@ -262,8 +242,9 @@ class ObjectDetectModule(BaseModule):
         }
 
     def on_validation_start(self) -> None:
-        """独立验证时合并 Conv 与 BN。"""
+        """独立验证时先合并 Conv 与 BN，再同步 channels_last 权重布局。"""
         self._fuse_for_standalone_eval()
+        super().on_validation_start()
 
     def validation_step(self, batch, batch_idx):
         """记录 val_loss，并记下未乘 batch 的 box、cls、dfl。
@@ -286,8 +267,9 @@ class ObjectDetectModule(BaseModule):
         self.metrics.reset("val")
 
     def on_test_start(self) -> None:
-        """独立测试时合并 Conv 与 BN。"""
+        """独立测试时先合并 Conv 与 BN，再同步 channels_last 权重布局。"""
         self._fuse_for_standalone_eval()
+        super().on_test_start()
 
     def test_step(self, batch, batch_idx):
         """记录 test_loss，并记下未乘 batch 的 box、cls、dfl。

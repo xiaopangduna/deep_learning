@@ -20,7 +20,11 @@ from torchvision import tv_tensors
 
 from ..utils import image as image_ops
 from ..utils.batch import collate_stacked_net_in
-from ..utils.image import convert_img_from_numpy_to_tensor_uint8, image_file_wh, read_bgr
+from ..utils.image import (
+    convert_img_from_numpy_to_tensor_uint8,
+    image_file_wh,
+    read_rgb_tensor,
+)
 from ..utils.sample_filter import (
     filter_box_geometry,
     filter_class_groups,
@@ -179,6 +183,13 @@ class ImageClassifierDataset(ImageDataset):
         self.class_groups, self.background_id = parse_class_groups(class_groups)
         self._given_class_names = normalize_class_name_map(map_class_id_to_class_name)
         self._n_positive = 0
+        self._indexed_table: Optional[pd.DataFrame] = None
+        self._path_buf: bytes = b""
+        self._path_offsets: np.ndarray = np.zeros(1, dtype=np.int64)
+        self._boxes: np.ndarray = np.empty((0, 4), dtype=np.float32)
+        self._class_ids: Optional[np.ndarray] = None
+        self._class_name_vocab: tuple[Any, ...] = ()
+        self._class_name_indices: Optional[np.ndarray] = None
         restored = self._try_restore_table_cache(
             csv_paths,
             key_map,
@@ -210,23 +221,38 @@ class ImageClassifierDataset(ImageDataset):
         Raises:
             FileNotFoundError: 图像解不开。
         """
-        row = self.sample_path_table.iloc[index]
-        img_path = str(row["img_path"])
-        img_np = read_bgr(img_path)
-        if img_np is None:
+        if self._indexed_table is not self.sample_path_table:
+            self._rebuild_row_index()
+        n_rows = len(self._boxes)
+        if index < 0:
+            index += n_rows
+        if index < 0 or index >= n_rows:
+            raise IndexError(f"index {index} out of range for dataset of size {n_rows}")
+
+        start = int(self._path_offsets[index])
+        end = int(self._path_offsets[index + 1])
+        img_path = self._path_buf[start:end].decode("utf-8")
+
+        img_tensor = read_rgb_tensor(img_path)
+        if img_tensor is None:
             raise FileNotFoundError(f"图像解不开：{img_path}")
-        crop = image_ops.crop_cxcywh(
-            img_np,
-            float(row["cx"]),
-            float(row["cy"]),
-            float(row["w"]),
-            float(row["h"]),
+        img_shape = (int(img_tensor.shape[1]), int(img_tensor.shape[2]), int(img_tensor.shape[0]))
+        cx, cy, w, h = self._boxes[index]
+        crop = image_ops.crop_cxcywh_tensor(
+            img_tensor,
+            float(cx),
+            float(cy),
+            float(w),
+            float(h),
             self.box_scale,
         )
-        class_name = row["class_name"] if self._has_label else None
-        class_id = int(row["class_id"]) if self._has_label else None
-        return self._pack_crop(img_path, img_np.shape, crop, class_name, class_id)
-
+        if self._has_label and self._class_ids is not None and self._class_name_indices is not None:
+            class_id = int(self._class_ids[index])
+            class_name = self._class_name_vocab[int(self._class_name_indices[index])]
+        else:
+            class_name = None
+            class_id = None
+        return self._pack_crop(img_path, img_shape, crop, class_name, class_id)
 
     def refresh_sample_path_table(self) -> None:
         """重抽表尾背景行。正样本行和表长度不变。
@@ -241,6 +267,30 @@ class ImageClassifierDataset(ImageDataset):
         positives = self.sample_path_table.iloc[: self._n_positive].copy()
         extra = pd.DataFrame(self._background_records(count), columns=positives.columns)
         self.sample_path_table = pd.concat([positives, extra], ignore_index=True)
+        self._rebuild_row_index()
+
+    def _rebuild_row_index(self) -> None:
+        """把 sample_path_table 压成连续字节缓冲与纯 numpy 列，避免多进程 fork COW 和 iloc 开销。"""
+        table = self.sample_path_table
+        encoded = [str(p).encode("utf-8") for p in table["img_path"].tolist()]
+        lengths = np.fromiter((len(b) for b in encoded), dtype=np.int64, count=len(encoded))
+        offsets = np.empty(len(encoded) + 1, dtype=np.int64)
+        offsets[0] = 0
+        if len(lengths):
+            np.cumsum(lengths, out=offsets[1:])
+        self._path_buf = b"".join(encoded)
+        self._path_offsets = offsets
+        self._boxes = table[["cx", "cy", "w", "h"]].to_numpy(dtype=np.float32, copy=True)
+        if self._has_label:
+            self._class_ids = table["class_id"].to_numpy(dtype=np.int64, copy=True)
+            codes, uniques = pd.factorize(table["class_name"], sort=False, use_na_sentinel=False)
+            self._class_name_vocab = tuple(uniques.tolist())
+            self._class_name_indices = codes.astype(np.int32, copy=False)
+        else:
+            self._class_ids = None
+            self._class_name_vocab = ()
+            self._class_name_indices = None
+        self._indexed_table = table
 
     @staticmethod
     def get_collate_fn_for_dataloader():
@@ -425,6 +475,8 @@ class ImageClassifierDataset(ImageDataset):
         if self.background_ratio > 0:
             self._restore_background_index(payload["background_index"])
             self.refresh_sample_path_table()
+        else:
+            self._rebuild_row_index()
 
     def _build_from_csv(
         self,
@@ -649,11 +701,16 @@ class ImageClassifierDataset(ImageDataset):
             set(geometry.kept["img_path"].astype(str)) if len(geometry.kept) else set()
         )
         self._append_background(raw)
+        if self._indexed_table is not self.sample_path_table:
+            self._rebuild_row_index()
 
 
     def _pack_crop(self, img_path, img_shape, crop, class_name, class_id):
         """把裁块收成 (net_in, net_out)。有类别时写入 class_name 和 class_id。"""
-        img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))
+        if torch.is_tensor(crop):
+            img_tv = tv_tensors.Image(crop)
+        else:
+            img_tv = tv_tensors.Image(convert_img_from_numpy_to_tensor_uint8(crop))
         if self.transform:
             img_tv = self.transform(img_tv)
         net_in = {

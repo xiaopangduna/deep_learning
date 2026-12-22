@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 import torch
 from PIL import Image
+from torchvision import io as tv_io
 
 # EXIF Orientation。5–8 会交换宽高。
 _EXIF_ORIENTATION = 0x0112
@@ -87,6 +88,29 @@ def read_bgr(path: str) -> np.ndarray | None:
     return cv2.cvtColor(np.asarray(turned), cv2.COLOR_RGB2BGR)
 
 
+def read_rgb_tensor(path: str) -> torch.Tensor | None:
+    """读成 RGB (3, H, W) uint8 张量，并按 EXIF 方向转正。失败时返回 None。
+
+    优先使用 ``torchvision.io.decode_image`` 一步解码并应用 EXIF 方向，
+    避免两次打开文件和 BGR/HWC 内存往返；遇到不支持的图像格式或解码失败时
+    回退到 ``read_bgr``。
+    """
+    try:
+        image = tv_io.decode_image(
+            path,
+            mode=tv_io.ImageReadMode.RGB,
+            apply_exif_orientation=True,
+        )
+        if image.ndim == 3 and image.shape[0] == 3 and image.shape[1] > 0 and image.shape[2] > 0:
+            return image
+    except (RuntimeError, OSError):
+        pass
+    bgr = read_bgr(path)
+    if bgr is None:
+        return None
+    return convert_img_from_numpy_to_tensor_uint8(bgr)
+
+
 def read_img(img_path: str, img_npy_path: str | None) -> tuple[np.ndarray, tuple[int, ...]]:
     """img_npy_path 有值时读 .npy，否则用 OpenCV 读 img_path。
 
@@ -137,9 +161,11 @@ def tensor_to_bgr(
     Raises:
         ValueError: 形状不是 (C, H, W)、通道对不上，或数值不像未标准化的图像。
     """
-    img = img.detach().cpu().float()
     if img.ndim != 3:
         raise ValueError(f"图像张量须为 (C, H, W)，收到 shape={tuple(img.shape)}")
+    if img.dtype == torch.uint8:
+        return convert_img_from_tensor_to_numpy_uint8(img)
+    img = img.detach().cpu().float()
     if norm_mean is not None and norm_std is not None:
         channels = img.shape[0]
         if len(norm_mean) != channels or len(norm_std) != channels:
@@ -166,19 +192,16 @@ def tensor_to_bgr(
     return convert_img_from_tensor_to_numpy_uint8(img_uint8)
 
 
-def crop_cxcywh(
-    img: np.ndarray,
+def _cxcywh_pixel_bounds(
+    height: int,
+    width: int,
     cx: float,
     cy: float,
     w: float,
     h: float,
     box_scale: float,
-) -> np.ndarray:
-    """归一化 cxcywh 外扩 box_scale 后裁切。与图像不相交时抛出 ValueError。
-
-    外扩后的真实框先判断是否相交，再保证裁切至少 1 像素。img 为 (H, W, C)。
-    """
-    height, width = img.shape[:2]
+) -> tuple[int, int, int, int]:
+    """计算归一化 cxcywh 外扩 box_scale 后的整数裁切边界 (x1, y1, x2, y2)。"""
     true_w = w * width * box_scale
     true_h = h * height * box_scale
     abs_cx = cx * width
@@ -197,7 +220,45 @@ def crop_cxcywh(
     y1 = int(np.clip(np.floor(abs_cy - abs_h / 2.0), 0, height - 1))
     x2 = int(np.clip(np.ceil(abs_cx + abs_w / 2.0), x1 + 1, width))
     y2 = int(np.clip(np.ceil(abs_cy + abs_h / 2.0), y1 + 1, height))
+    return x1, y1, x2, y2
+
+
+def crop_cxcywh(
+    img: np.ndarray,
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    box_scale: float,
+) -> np.ndarray:
+    """归一化 cxcywh 外扩 box_scale 后裁切。与图像不相交时抛出 ValueError。
+
+    外扩后的真实框先判断是否相交，再保证裁切至少 1 像素。img 为 (H, W, C)。
+    """
+    height, width = img.shape[:2]
+    x1, y1, x2, y2 = _cxcywh_pixel_bounds(height, width, cx, cy, w, h, box_scale)
     return img[y1:y2, x1:x2]
+
+
+def crop_cxcywh_tensor(
+    img: torch.Tensor,
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    box_scale: float,
+) -> torch.Tensor:
+    """对 (C, H, W) 张量做归一化 cxcywh 外扩 box_scale 裁切。
+
+    整图框（cx=0.5, cy=0.5, w=1, h=1 且 box_scale >= 1）走零拷贝快速路径。
+    """
+    if cx == 0.5 and cy == 0.5 and w == 1.0 and h == 1.0 and box_scale >= 1.0:
+        return img
+    height, width = int(img.shape[1]), int(img.shape[2])
+    x1, y1, x2, y2 = _cxcywh_pixel_bounds(height, width, cx, cy, w, h, box_scale)
+    if x1 == 0 and y1 == 0 and x2 == width and y2 == height:
+        return img
+    return img[:, y1:y2, x1:x2]
 
 
 def max_overlap_cxcywh(cx: float, cy: float, w: float, h: float, boxes: np.ndarray) -> float:

@@ -129,3 +129,69 @@ def test_class_groups_merge_rows_and_keep_background_id():
     assert background.map_class_id_to_class_name[1] == "background"
     assert len(background) == 1
     assert set(background.sample_path_table["class_name"]) == {"n01440764"}
+
+
+def test_read_rgb_tensor_exif_and_fallback(tmp_path):
+    import numpy as np
+    from PIL import Image
+    from lovely_deep_learning.utils.image import (
+        convert_img_from_numpy_to_tensor_uint8,
+        crop_cxcywh,
+        crop_cxcywh_tensor,
+        read_bgr,
+        read_rgb_tensor,
+        tensor_to_bgr,
+    )
+
+    arr = np.zeros((20, 30, 3), dtype=np.uint8)
+    arr[:10, :15, 0] = 240
+    arr[10:, 15:, 2] = 200
+    arr[:5, 25:, 1] = 180
+
+    # EXIF orientation 6 swaps H and W
+    jpg_path = tmp_path / "ori6.jpg"
+    im = Image.fromarray(arr)
+    exif = im.getexif()
+    exif[0x0112] = 6
+    im.save(jpg_path, quality=100, subsampling=0, exif=exif)
+    got = read_rgb_tensor(str(jpg_path))
+    ref = convert_img_from_numpy_to_tensor_uint8(read_bgr(str(jpg_path)))
+    assert got is not None
+    assert got.shape == ref.shape == (3, 30, 20)
+    assert torch.equal(got, ref)
+
+    # BMP fallback via read_bgr
+    bmp_path = tmp_path / "sample.bmp"
+    Image.fromarray(arr).save(bmp_path)
+    got_bmp = read_rgb_tensor(str(bmp_path))
+    ref_bmp = convert_img_from_numpy_to_tensor_uint8(read_bgr(str(bmp_path)))
+    assert got_bmp is not None and torch.equal(got_bmp, ref_bmp)
+
+    # Missing file returns None
+    assert read_rgb_tensor(str(tmp_path / "missing.jpg")) is None
+
+    # crop_cxcywh_tensor full-frame zero-copy & sub-box parity
+    full = crop_cxcywh_tensor(got_bmp, 0.5, 0.5, 1.0, 1.0, 1.0)
+    assert full is got_bmp
+    sub_t = crop_cxcywh_tensor(got_bmp, 0.4, 0.6, 0.3, 0.4, 1.2)
+    sub_np = crop_cxcywh(read_bgr(str(bmp_path)), 0.4, 0.6, 0.3, 0.4, 1.2)
+    assert torch.equal(sub_t, convert_img_from_numpy_to_tensor_uint8(sub_np))
+
+    # tensor_to_bgr keeps uint8 un-normalized even when norm_mean/norm_std are passed
+    bgr_u8 = tensor_to_bgr(got_bmp, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    assert np.array_equal(bgr_u8, read_bgr(str(bmp_path)))
+
+
+def test_compact_row_index_supports_negative_index_and_table_replacement():
+    dataset = ImageClassifierDataset(PATH_CSV, KEY_MAP, None, None, None)
+    net_in_last, net_out_last = dataset[-1]
+    net_in_1, net_out_1 = dataset[1]
+    assert net_in_last["img_path"] == net_in_1["img_path"]
+    assert net_out_last == net_out_1
+
+    # Reassigning sample_path_table triggers lazy index rebuild
+    dataset.sample_path_table = dataset.sample_path_table.iloc[[1]].reset_index(drop=True)
+    assert len(dataset) == 1
+    net_in_re, net_out_re = dataset[0]
+    assert net_in_re["img_path"] == net_in_1["img_path"]
+    assert net_out_re == net_out_1

@@ -470,28 +470,50 @@ class SaveImageClassifierAugmentDumpCallback(SaveDirCallback):
         if directory is None:
             logger.warning("输出目录不可用，跳过增强落盘")
             return
+        batch_transform = getattr(pl_module, "batch_transform_train", None)
         try:
-            rows = self._dump_dataset(dataset, directory)
+            rows = self._dump_dataset(dataset, directory, batch_transform=batch_transform)
         except Exception as exc:
             logger.warning("增强落盘失败，%s", exc)
             return
         write_rows_csv(directory / "augment_labels.csv", rows, "增强样本已保存到: %s")
 
-    def _dump_dataset(self, dataset, directory: Path) -> list[dict[str, Any]]:
+    def _dump_dataset(
+        self,
+        dataset,
+        directory: Path,
+        *,
+        batch_transform=None,
+    ) -> list[dict[str, Any]]:
         """抽出训练样本并重复增强，返回标签行。"""
         indices = sample_indices(len(dataset), self.max_samples, self._seed)
         rows: list[dict[str, Any]] = []
         with preserve_rng():
             seed_rng(self._seed)
             for sample_index in indices:
-                rows.extend(self._dump_sample(dataset, directory, sample_index))
+                rows.extend(
+                    self._dump_sample(
+                        dataset, directory, sample_index, batch_transform=batch_transform
+                    )
+                )
         return rows
 
-    def _dump_sample(self, dataset, directory: Path, sample_index: int) -> list[dict[str, Any]]:
+    def _dump_sample(
+        self,
+        dataset,
+        directory: Path,
+        sample_index: int,
+        *,
+        batch_transform=None,
+    ) -> list[dict[str, Any]]:
         """把一个训练样本重复增强并落盘。"""
         rows: list[dict[str, Any]] = []
         for repeat in range(self.repeats):
             net_in, net_out = dataset[sample_index]
+            if batch_transform is not None:
+                net_in = dict(net_in)
+                with torch.no_grad():
+                    net_in["img_tv_transformed"] = batch_transform(net_in["img_tv_transformed"])
             class_id = net_out.get("class_id")
             class_name = net_out.get("class_name")
             img_np = _draw_classification_sample(

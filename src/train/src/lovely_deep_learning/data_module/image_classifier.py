@@ -88,6 +88,10 @@ class ImageClassifierDataModule(BaseDataModule):
         self.min_side_px = float(min_side_px)
         self.background_ratio = float(background_ratio)
         self.background_iou = float(background_iou)
+        if self.background_ratio > 0 and self.persistent_workers:
+            raise ValueError(
+                "background_ratio > 0 时每个 epoch 会重抽背景样本，不能开启 persistent_workers"
+            )
         self.cache_labels = bool(cache_labels)
         self.cache_dir = cache_dir
 
@@ -149,6 +153,7 @@ class ImageClassifierDataModule(BaseDataModule):
             self.pred_dataset,
             self.DEFAULT_EVAL_SAMPLER_CFG,
             collate_fn=self.pred_dataset.get_collate_fn_for_dataloader(),
+            persistent_workers=False,
         )
 
     def _make_classifier_dataset(
