@@ -94,7 +94,7 @@ class ObjectDetectDataset(ImageDataset):
             batch_size: 训练图像缓冲按 batch 的倍数估算容量。
             mosaic: 拼图概率，须在 0 到 1 之间。
             mosaic_size: 拼图前每张图的长边像素。
-            mosaic_buffer_sampling: 从当前 worker 的缩放图缓冲中有放回抽取三张辅图。
+            mosaic_buffer_sampling: 从当前 worker 缓冲中抽取不同辅图，缺额从全库补齐。
             channels: 读图通道数，1 或 3。
 
         Raises:
@@ -136,6 +136,8 @@ class ObjectDetectDataset(ImageDataset):
         if reads_dataset:
             self.transform.bind(self)
         elif self.mosaic > 0.0:
+            if self.mosaic_buffer_sampling and len(self) < 4:
+                raise ValueError("Mosaic 缓冲池去重采样至少需要 4 张图片")
             self.prepare_train_cache(self.mosaic_size)
 
     def __getitem__(self, index: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -394,7 +396,16 @@ class ObjectDetectDataset(ImageDataset):
         # 先加载主图，保证首次拼图时缓冲池也有可用图片。
         main, _, main_cls, main_boxes = self.load_raw(index)
         if self.mosaic_buffer_sampling:
-            extras = random.choices(self.buffer, k=3)
+            candidates = [j for j in self.buffer if j != index]
+            if len(candidates) >= 3:
+                extras = random.sample(candidates, 3)
+            else:
+                extras = candidates
+                # 冷启动时只需排除至多三个下标，无需遍历整张样本表。
+                while len(extras) < 3:
+                    j = random.randrange(len(self))
+                    if j != index and j not in extras:
+                        extras.append(j)
         else:
             extras = [random.randrange(len(self)) for _ in range(3)]
         images = [main]

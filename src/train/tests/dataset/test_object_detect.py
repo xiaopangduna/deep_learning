@@ -106,7 +106,7 @@ def test_ObjectDetectDataset_init():
     assert "object_label_path" in dataset.sample_path_table.columns
 
 
-def test_buffer_mosaic_decodes_only_new_primary_images(monkeypatch):
+def test_buffer_mosaic_uses_four_unique_images(monkeypatch):
     dataset = ObjectDetectDataset(
         csv_paths=PATH_CSV, key_map=KEY_MAP, mosaic=1.0, mosaic_size=64,
         channels=1, mosaic_buffer_sampling=True,
@@ -119,13 +119,29 @@ def test_buffer_mosaic_decodes_only_new_primary_images(monkeypatch):
         return imread(path, flag)
 
     monkeypatch.setattr(cv2, "imread", track_read)
-    dataset.max_buffer = 2
-    for index in range(3):
+    selected = []
+    load_raw = dataset.load_raw
+
+    def track_load(index):
+        selected.append(index)
+        return load_raw(index)
+
+    monkeypatch.setattr(dataset, "load_raw", track_load)
+    for index in range(4):
+        selected.clear()
         image, target = dataset[index]
         assert image["img_path"] == dataset.sample_path_table["img_path"].iloc[index]
-        assert len(reads) == index + 1
+        assert selected[0] == index
+        assert len(selected) == len(set(selected)) == 4
+        assert len(reads) == 4
         assert len(target["cls_tv_transformed"]) == len(target["bboxes_xyxy_abs_tv_transformed"])
-    assert dataset.buffer == [1, 2]
+
+    dataset.prepare_train_cache(64)
+    dataset.max_buffer = 2
+    selected.clear()
+    dataset[0]
+    assert len(set(selected)) == 4
+    assert dataset.buffer == selected[-2:]
     assert dataset.ims[0] is None
 
 
