@@ -31,6 +31,7 @@ from ultralytics.utils import DEFAULT_CFG
 from ultralytics.utils.metrics import bbox_iou
 from ultralytics.utils.tal import TaskAlignedAssigner, bbox2dist
 
+from ..utils.batch import batch_image_count, net_in_sample
 from ..utils.box import xyxy_abs_pixels_to_xywh_norm
 from ..postprocess.yolov8 import YOLOv8PostProcessor
 
@@ -372,13 +373,14 @@ class DetectionLossYOLOv8:
 
     @staticmethod
     def _flatten_collated_net_out_for_loss(
-        net_out: Sequence[Dict[str, Any]],
+        net_out: Sequence[Dict[str, Any]] | dict[str, torch.Tensor],
         device: torch.device,
-        net_in: Sequence[Dict[str, Any]] | None = None,
+        net_in: Sequence[Dict[str, Any]] | dict[str, Any] | None = None,
     ) -> dict[str, torch.Tensor]:
         """将 DataLoader `collate_fn` 写入的逐图 `net_out` 展平为损失输入。
 
         约定与 `ObjectDetectDataset.get_collate_fn_for_dataloader` 一致：
+        - 批级字典的 `target_rows` 已经是 [batch_idx, cls, cx, cy, w, h] 的归一化标签表；
         - `collate_fn` 仅对带标签样本额外写入 `batch_idx`；
         - `net_out[i]` 须含 `cls_tv_transformed` 与 `bboxes_xyxy_abs_tv_transformed`；
         - 归一化 xywh 在损失内由 xyxy 像素框与对应 `net_in[i]["img"]` 尺寸计算（若传入
@@ -387,6 +389,10 @@ class DetectionLossYOLOv8:
         参数 `net_in` 与 `net_out` 逐样本对齐；从 `net_out` 展平时必须传入。
         """
         dtype = torch.float32
+        if isinstance(net_out, dict) and "target_rows" in net_out:
+            rows = net_out["target_rows"].to(device=device, dtype=dtype)
+            return {"batch_idx": rows[:, 0], "cls": rows[:, 1], "bboxes": rows[:, 2:]}
+
         batch_idx_parts: list[torch.Tensor] = []
         cls_parts: list[torch.Tensor] = []
         bbox_parts: list[torch.Tensor] = []
@@ -410,11 +416,11 @@ class DetectionLossYOLOv8:
                         f"net_out[{i}] 缺少 bboxes_xywh_norm 与 bboxes_xyxy_abs_tv_transformed 二者之一；"
                         f"keys={list(no.keys())!r}"
                     )
-                if net_in is None or i >= len(net_in):
+                if net_in is None or i >= batch_image_count(net_in):
                     raise ValueError(
                         "从 xyxy 像素框展平 GT 时必须传入与 net_out 对齐的 net_in（含每样本 img）"
                     )
-                ni = net_in[i]
+                ni = net_in_sample(net_in, i)
                 img_t = ni.get("img")
                 if img_t is None:
                     raise KeyError(
@@ -620,8 +626,8 @@ class DetectionLossYOLOv8:
         cls: torch.Tensor | None = None,
         bboxes: torch.Tensor | None = None,
         *,
-        net_out: Sequence[Dict[str, Any]] | None = None,
-        net_in: Sequence[Dict[str, Any]] | None = None,
+        net_out: Sequence[Dict[str, Any]] | dict[str, torch.Tensor] | None = None,
+        net_in: Sequence[Dict[str, Any]] | dict[str, Any] | None = None,
     ) -> torch.Tensor:
         """
         返回 ``(3,)``：**[box, cls, dfl]**，已乘 ``hyp.*`` 与 ``batch_size``（与 v8 一致）。
@@ -726,8 +732,8 @@ class DetectionLossYOLOv8:
         batch_idx: torch.Tensor | None = None,
         cls: torch.Tensor | None = None,
         bboxes: torch.Tensor | None = None,
-        net_out: Sequence[Dict[str, Any]] | None = None,
-        net_in: Sequence[Dict[str, Any]] | None = None,
+        net_out: Sequence[Dict[str, Any]] | dict[str, torch.Tensor] | None = None,
+        net_in: Sequence[Dict[str, Any]] | dict[str, Any] | None = None,
     ) -> torch.Tensor:
         """标量总损失，等价于 ``forward_loss_vec(...).sum()``。"""
         if not isinstance(preds, list) and not isinstance(preds, tuple):

@@ -24,7 +24,7 @@ from torchvision.utils import make_grid
 
 from .common import finite_batch_count
 from ..dataset.object_detect import ObjectDetectDataset
-from ..utils.batch import stack_batch_images
+from ..utils.batch import batch_image_count, net_in_sample, stack_batch_images
 from ..utils.box import (
     boxes_layout_to_xyxy_numpy,
     greedy_match_pred_gt_iou,
@@ -266,7 +266,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
             return
 
         net_in, _ = batch
-        count = min(len(metric_preds), len(net_in))
+        count = min(len(metric_preds), batch_image_count(net_in))
         take = min(self.max_images, count)
         indices = self._rng.sample(range(count), take) if take > 0 else []
         if not indices:
@@ -293,7 +293,8 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
         box_fmt = _map_pred_box_format(pl_module)
         panels: list[torch.Tensor] = []
         for index in indices:
-            img_np = dataset.convert_img_from_tensor_to_numpy(net_in[index]["img_tv_transformed"])
+            sample = net_in_sample(net_in, index)
+            img_np = dataset.convert_img_from_tensor_to_numpy(sample["img_tv_transformed"])
             pred = metric_preds[index]
             pred_boxes = pred["boxes"].detach().cpu().float().numpy()
             pred_scores = pred["scores"].detach().cpu().float().numpy()

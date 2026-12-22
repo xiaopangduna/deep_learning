@@ -18,8 +18,8 @@ import cv2
 from torchvision import tv_tensors
 
 from ..transforms.mosaic import mosaic4, resize_long_side
-from ..utils.batch import prepare_net_in_sample
-from ..utils.box import cxcywh_pixels_to_xyxy_numpy
+from ..utils.batch import collate_stacked_net_in, prepare_net_in_sample, unwrap_tv_tensor
+from ..utils.box import cxcywh_pixels_to_xyxy_numpy, xyxy_abs_pixels_to_xywh_norm
 from ..utils.plot import (
     draw_label_on_numpy as _draw_label_on_numpy,
     draw_target_and_predict_label_on_numpy as _draw_target_and_predict_label_on_numpy,
@@ -78,6 +78,8 @@ class ObjectDetectDataset(ImageDataset):
         mosaic: float = 0.0,
         mosaic_size: int = 640,
         channels: int = 3,
+        stack_images: bool = False,
+        pack_targets: bool = False,
     ):
         """读入图像表，有标签列时记下标签路径。
 
@@ -116,6 +118,8 @@ class ObjectDetectDataset(ImageDataset):
         self.batch_size = int(batch_size)
         self.mosaic = float(mosaic)
         self.mosaic_size = int(mosaic_size)
+        self.stack_images = stack_images
+        self.pack_targets = pack_targets
         self.image_channels = int(channels)
         self._has_label = "object_label_path" in self.sample_path_table.columns
         self._img_paths: list[str] | None = None
@@ -236,23 +240,47 @@ class ObjectDetectDataset(ImageDataset):
         )
         return cached, hw, cls, xyxy
 
-    @staticmethod
-    def get_collate_fn_for_dataloader():
+    def get_collate_fn_for_dataloader(self):
         """返回 DataLoader 的 collate_fn。
 
         Returns:
-            把一批 (net_in, net_out) 收成两个元组的函数。
+            默认返回逐图输入元组。stack_images 开启时，返回含批图像张量的输入字典。
+            pack_targets 开启时，标签合并为一张批级表，否则保留逐图元组。
             有框时给每个框写上它在 batch 里的图像序号。
         """
 
+        stack_images = self.stack_images
+        pack_targets = self.pack_targets
+
         def collate_fn(x):
+            if pack_targets:
+                net_in = (
+                    collate_stacked_net_in(x)
+                    if stack_images
+                    else tuple(prepare_net_in_sample(ni) for ni, _ in x)
+                )
+                rows = []
+                for index, (image, target) in enumerate(x):
+                    if not target:
+                        continue
+                    classes = unwrap_tv_tensor(target["cls_tv_transformed"]).float().reshape(-1, 1)
+                    if classes.numel() == 0:
+                        continue
+                    boxes = unwrap_tv_tensor(target["bboxes_xyxy_abs_tv_transformed"]).float()
+                    height, width = image["img_tv_transformed"].shape[-2:]
+                    xywh = xyxy_abs_pixels_to_xywh_norm(boxes, height, width)
+                    batch_idx = torch.full_like(classes, index)
+                    rows.append(torch.cat((batch_idx, classes, xywh), dim=1))
+                table = torch.cat(rows, dim=0) if rows else torch.empty((0, 6), dtype=torch.float32)
+                return net_in, {"target_rows": table}
+
             net_in_tuple, net_out_tuple = list(zip(*x))
             net_in_list: list[Dict[str, Any]] = []
             net_out_list: list[Dict[str, Any]] = []
             for i, (ni0, no0) in enumerate(zip(net_in_tuple, net_out_tuple)):
-                ni = prepare_net_in_sample(ni0)
+                if not stack_images:
+                    net_in_list.append(prepare_net_in_sample(ni0))
                 if not no0:
-                    net_in_list.append(ni)
                     net_out_list.append({})
                     continue
                 no = dict(no0)
@@ -264,16 +292,15 @@ class ObjectDetectDataset(ImageDataset):
                     boxes = boxes.as_tensor()
                 n = int(cls_t.shape[0])
                 if n == 0:
-                    net_in_list.append(ni)
                     net_out_list.append(no)
                     continue
                 device = boxes.device if hasattr(boxes, "device") else torch.device("cpu")
                 no["batch_idx"] = torch.full(
                     (n,), float(i), device=device, dtype=torch.float32
                 )
-                net_in_list.append(ni)
                 net_out_list.append(no)
-            return (tuple(net_in_list), tuple(net_out_list))
+            net_in = collate_stacked_net_in(x) if stack_images else tuple(net_in_list)
+            return net_in, tuple(net_out_list)
 
         return collate_fn
 

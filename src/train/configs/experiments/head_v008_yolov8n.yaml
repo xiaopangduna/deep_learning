@@ -1,13 +1,12 @@
-# 复现 body_head_face runs/detect/20261106_head_v008_v8n。
-# 数据是 cfg/v008_baby_head_train_19w_val_0.7w.yaml：灰度 channels=1，
-# train images/train_v008，val images/test_v002。类名 head-age_0 / head-age_2。
+# 使用 /home/huangwenhua/project/dataset/head/test 训练单类别人头框。
+# train_v008.csv 训练，test_v001.csv 验证/测试；YOLO 标签类别为 0（head）。
+# 训练和推理统一使用单通道灰度输入。
 # 源实验 optimizer=auto，迭代数超过 10000 后是 MuSGD，分类头 cv3 学习率 3 倍，
 # momentum 0.9，warmup_bias_lr 运行时为 0。验证 batch 是训练 batch 的 2 倍。
 # best 按 fitness = 0.1*mAP50 + 0.9*mAP50-95。
 # 跑满 300 轮，第 215 轮 mAP50-95=0.79583 最高；一轮大约 205 秒。
 # 拼图概率写在 data.mosaic，训练全程为 1.0。仿射、HSV、翻转不在这条配置里。
-# 预训练 yolov8n.pt 是 3 通道、nc=80。这里输入是 1 通道，nc=2 时 cv3 中间通道是 64
-# 而不是 80，形状对不上的层不会载入。
+# 预训练 yolov8n.pt 是 3 通道、nc=80，形状不匹配的首层卷积和分类头权重会跳过载入。
 #
 # 用法（在 src/train 下）：
 #   python scripts/train.py fit --config configs/experiments/head_v008_yolov8n.yaml
@@ -15,7 +14,7 @@
 seed_everything: 0
 
 trainer:
-  max_epochs: 300
+  max_epochs: 10
   accelerator: auto
   devices: 1
   precision: 16-mixed
@@ -65,16 +64,16 @@ trainer:
 data:
   class_path: lovely_deep_learning.data_module.object_detect.ObjectDetectDataModule
   init_args:
-    train_csv_paths: [datasets/head/v008_baby_head/train.csv]
-    val_csv_paths: [datasets/head/v008_baby_head/val.csv]
-    test_csv_paths: [datasets/head/v008_baby_head/val.csv]
-    predict_csv_paths: [datasets/head/v008_baby_head/val.csv]
+    train_csv_paths: [/home/huangwenhua/project/dataset/head/test/train_v008.csv]
+    val_csv_paths: [/home/huangwenhua/project/dataset/head/test/test_v001.csv]
+    test_csv_paths: [/home/huangwenhua/project/dataset/head/test/test_v001.csv]
+    predict_csv_paths: [/home/huangwenhua/project/dataset/head/test/test_v001.csv]
     key_map:
       img_path: path_img
       object_label_path: path_label_detect_yolo
     predict_key_map:
       img_path: path_img
-    map_class_id_to_class_name: datasets/head/v008_baby_head/map_class_id_to_class_name.csv
+    map_class_id_to_class_name: {0: head}
     norm_mean: null
     norm_std: null
     batch_size: 64
@@ -83,6 +82,8 @@ data:
     mosaic: 1.0
     mosaic_size: 640
     channels: 1
+    stack_train_images: true
+    pack_train_targets: true
     transform_train:
       class_path: torchvision.transforms.v2.Compose
       init_args:
@@ -125,7 +126,7 @@ model:
     criterion:
       class_path: lovely_deep_learning.loss.object_detect.DetectionLossYOLOv8
       init_args:
-        nc: 2
+        nc: 1
         reg_max: 16
         stride: [8, 16, 32]
         box_gain: 7.5
@@ -135,7 +136,7 @@ model:
     postprocess:
       class_path: lovely_deep_learning.postprocess.yolov8.YOLOv8PostProcessor
       init_args:
-        nc: 2
+        nc: 1
         reg_max: 16
         stride: [8, 16, 32]
         max_det: 300
@@ -148,7 +149,7 @@ model:
       init_args:
         box_format: xyxy
         iou_type: bbox
-        nc: 2
+        nc: 1
     model_cfg:
       model_name: yolov8_n
       pretrained: true
@@ -158,7 +159,7 @@ model:
           export_head:
             class_path: lovely_deep_learning.postprocess.yolov8.YOLOv8Decode
             init_args:
-              nc: 2
+              nc: 1
               reg_max: 16
               stride: [8, 16, 32]
           onnx_cfg:
@@ -280,4 +281,4 @@ model:
           - name: "22"
             from: ["15", "18", "21"]
             module: lovely_deep_learning.nn.head.Detect
-            args: {nc: 2, ch: [64, 128, 256], legacy: true, stride: [8, 16, 32], shape: [1, 66, 80, 80]}
+            args: {nc: 1, ch: [64, 128, 256], legacy: true, stride: [8, 16, 32], shape: [1, 65, 80, 80]}

@@ -54,6 +54,8 @@ class ObjectDetectDataModule(BaseDataModule):
         mosaic: float = 0.0,
         mosaic_size: int = 640,
         channels: int = 3,
+        stack_train_images: bool = False,
+        pack_train_targets: bool = False,
         **kwargs,
     ) -> None:
         """记下检测配置。类别映射留到 setup 再解析。
@@ -67,6 +69,8 @@ class ObjectDetectDataModule(BaseDataModule):
             mosaic: 训练集拼图概率，0 到 1。验证、测试、预测固定为 0。
             mosaic_size: 拼图前每张图的长边。
             channels: 读图通道数，1 或 3。
+            stack_train_images: 在训练 collate 中堆叠同尺寸图像。
+            pack_train_targets: 在训练 collate 中合并检测标签。
             **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch、worker 和 sampler_cfg。
         """
         super().__init__(**kwargs)
@@ -79,6 +83,8 @@ class ObjectDetectDataModule(BaseDataModule):
         self.mosaic = float(mosaic)
         self.mosaic_size = int(mosaic_size)
         self.channels = int(channels)
+        self.stack_train_images = stack_train_images
+        self.pack_train_targets = pack_train_targets
 
     def setup(self, stage: str | None = None) -> None:
         """按 stage 建检测数据集。stage 为空时四个阶段都建。
@@ -158,6 +164,8 @@ class ObjectDetectDataModule(BaseDataModule):
             batch_size=self.batch_size,
             mosaic=self.mosaic,
             mosaic_size=self.mosaic_size,
+            stack_images=self.stack_train_images,
+            pack_targets=self.pack_train_targets,
         )
         self.val_dataset = self._make_dataset(
             self.val_csv_paths,

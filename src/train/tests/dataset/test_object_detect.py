@@ -3,6 +3,8 @@ import torch
 import numpy as np
 from torchvision.transforms import v2
 from lovely_deep_learning.dataset.object_detect import ObjectDetectDataset
+from lovely_deep_learning.loss.object_detect import DetectionLossYOLOv8
+from lovely_deep_learning.utils.batch import net_in_sample, stack_batch_images
 
 
 PATH_CSV = ["tests/test_data/coco8/train.csv"]
@@ -111,6 +113,52 @@ def test_ObjectDetectDataset_init_without_label():
     assert len(dataset.sample_path_table) == 4
     assert "img_path" in dataset.sample_path_table.columns
     assert "object_label_path" not in dataset.sample_path_table.columns
+
+
+def test_stacked_detection_images_preserve_samples_and_loss_targets():
+    options = dict(csv_paths=PATH_CSV, key_map=KEY_MAP, transform=v2.Resize((64, 64)))
+    plain = ObjectDetectDataset(**options)
+    stacked = ObjectDetectDataset(**options, stack_images=True)
+    samples = [plain[0], plain[1]]
+    plain_in, plain_out = plain.get_collate_fn_for_dataloader()(samples)
+    stacked_in, stacked_out = stacked.get_collate_fn_for_dataloader()(samples)
+
+    assert stacked_in["img"].shape == (2, 3, 64, 64)
+    assert stacked_in["img"].device.type == "cpu"
+    torch.testing.assert_close(stacked_in["img"], stack_batch_images(plain_in))
+    assert net_in_sample(stacked_in, 1)["img_path"] == plain_in[1]["img_path"]
+    flatten = DetectionLossYOLOv8._flatten_collated_net_out_for_loss
+    expected = flatten(plain_out, torch.device("cpu"), plain_in)
+    actual = flatten(stacked_out, torch.device("cpu"), stacked_in)
+    torch.testing.assert_close(actual, expected)
+
+
+def test_packed_detection_targets_preserve_order_and_empty_images():
+    options = dict(csv_paths=PATH_CSV, key_map=KEY_MAP, transform=v2.Resize((48, 64)))
+    plain = ObjectDetectDataset(**options, stack_images=True)
+    packed = ObjectDetectDataset(**options, stack_images=True, pack_targets=True)
+    image, target = plain[0]
+    empty = dict(
+        target,
+        cls_tv_transformed=target["cls_tv_transformed"][:0],
+        bboxes_xyxy_abs_tv_transformed=target["bboxes_xyxy_abs_tv_transformed"][:0],
+    )
+    samples = [(image, empty), (image, target), plain[1]]
+    plain_in, plain_out = plain.get_collate_fn_for_dataloader()(samples)
+    packed_in, packed_out = packed.get_collate_fn_for_dataloader()(samples)
+
+    rows = packed_out["target_rows"]
+    assert rows.device.type == "cpu" and rows.dtype == torch.float32
+    assert rows.shape[0] > 0 and torch.all(rows[:, 0] >= 1)
+    torch.testing.assert_close(packed_in["img"], plain_in["img"])
+    flatten = DetectionLossYOLOv8._flatten_collated_net_out_for_loss
+    torch.testing.assert_close(
+        flatten(packed_out, torch.device("cpu"), packed_in),
+        flatten(plain_out, torch.device("cpu"), plain_in),
+    )
+
+    _, empty_out = packed.get_collate_fn_for_dataloader()([(image, empty)])
+    assert empty_out["target_rows"].shape == (0, 6)
 
 
 def test_ImageClassifierDataset_getitem_with_transform():
