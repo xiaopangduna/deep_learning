@@ -20,6 +20,10 @@
 ### 训练
 
 ```bash
+python scripts/train.py fit \
+  --config configs/experiments/image_classifiter_IMAGE_NETTE.yaml \
+  --trainer.fast_dev_run true
+  
 uv run python scripts/train.py fit --config configs/experiments/image_classifiter/image_classifiter_IMAGE_NETTE.yaml
 ```
 

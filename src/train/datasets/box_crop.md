@@ -18,7 +18,7 @@ CSV 可以放在 `datasets/` 下，也可以写绝对路径。`path_img` 相对 
 
 ## 怎么得到数据
 
-自有标注从 FiftyOne 导出。在 `data_management` 里跑 `scripts/export_box_classes_to_csv.py`，一次命令写一个划分。命令、表头和写回步骤见 [FiftyOne 框级分类全流程](../docs/box-classification.md)。导出表带 `sample_id` 和 `detection_id`，测试后才能按框写回。
+自有标注从 FiftyOne 导出。在 `data_management` 里跑 `scripts/export_box_classes_to_csv.py`，一次命令写一个划分。表头和写回规则见 [FiftyOne 框级分类全流程](../docs/box-classification.md)。导出表带 `sample_id` 和 `detection_id`，测试后才能按框写回。
 
 已有 YOLO 目录时，也可以用本仓库的 `scripts/yolo_dir_to_box_crop_csv.py` 按框展开。这条路不写 `sample_id`、`detection_id`，只适合训练和本仓库内评估。数据根目录需要：
 

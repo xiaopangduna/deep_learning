@@ -8,6 +8,7 @@ trainer:
   accelerator: auto
   accumulate_grad_batches: 8
   callbacks:
+    - class_path: lovely_deep_learning.callback.data_backup.BackupDataCsvCallback
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierDistributionCallback
     - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierValVisualizationCallback
       init_args:
@@ -54,7 +55,7 @@ trainer:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
-        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002  
+        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler
@@ -68,10 +69,10 @@ data:
   init_args:
     box_scale: 1.0
     min_side_px: 128
-    train_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/train_v302.csv]
-    val_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
-    test_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
-    predict_csv_paths: [/home/huangwenhua/project/dataset/eye/v302_eye_tmp/test_v302.csv]
+    train_csv_paths: [datasets/head-eye_open/v302_eye_cls/train_v302.csv]
+    val_csv_paths: [datasets/head-eye_open/v302_eye_cls/test_v302.csv]
+    test_csv_paths: [datasets/head-eye_open/v302_eye_cls/test_v302.csv]
+    predict_csv_paths: [datasets/head-eye_open/v302_eye_cls/test_v302.csv]
     key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     predict_key_map : {"img_path": "path_img", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     # background_ratio: 1.0 # 背景比例,这个得结合background，如果不设置，则实际没有背景，因为训练集和验证集没有背景，所以需要设置背景比例为1.0，这样在训练集和验证集就会生成背景，然后进行训练和验证。

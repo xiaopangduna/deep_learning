@@ -44,7 +44,7 @@ COCO8 / COCO 2017 的检测 CSV 由对应 DataModule 生成。自有检测数据
 
 ### 框级分类
 
-自有框级分类表由 `data_management` 的 `scripts/export_box_classes_to_csv.py` 写出，完整命令见 [框级分类全流程](box-classification.md)。`ImageClassifierDataModule` 按行读原图，再用 `cx,cy,w,h` 裁框。`box_scale` 控制外扩，`min_side_px` 丢掉短边过小的框。
+自有框级分类表由 `data_management` 的 `scripts/export_box_classes_to_csv.py` 写出，导出规则见 [框级分类全流程](box-classification.md)。`ImageClassifierDataModule` 按行读原图，再用 `cx,cy,w,h` 裁框。`box_scale` 控制外扩，`min_side_px` 丢掉短边过小的框。
 
 带标签的表至少要有：
 
