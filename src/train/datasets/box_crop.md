@@ -11,17 +11,16 @@
 
 | 配置 | CSV |
 |------|-----|
-| `image_classifiter_from_detect_box_head_eye_open_v000.yaml` 至 `v002.yaml`、`v100.yaml`，以及 `..._mobilenet_v2_v000.yaml` | `datasets/head_eye_open/train_v301.csv`、`test_v301.csv` |
-| `..._mobilenet_v2_v001.yaml` | `/home/huangwenhua/project/dataset/eye/v301_eye/` |
-| `..._mobilenet_v2_v002.yaml`、`..._v002_1.yaml` | `/home/huangwenhua/project/dataset/eye/v302_eye/` |
-| `box_crop_person_car_COCO.yaml` | `datasets/COCO_class/{train,val,test,predict}.csv` |
-| `box_crop_person_car_COCO_age.yaml` | `datasets/head_age/train_v012.csv`、`test_v002.csv` |
+| `configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2.yaml` | YAML 里写的绝对路径，当前指向 `/home/huangwenhua/project/dataset/eye/v302_eye_tmp/` |
+| `configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v3_small_v002.yaml` | `/home/huangwenhua/project/dataset/eye/v302_eye/` |
 
 CSV 可以放在 `datasets/` 下，也可以写绝对路径。`path_img` 相对 **该 CSV 所在目录** 解析。
 
 ## 怎么得到数据
 
-原图保持 YOLO 目录，不复制。`scripts/yolo_dir_to_box_crop_csv.py` 按框展开，不筛选类别，不改 `class_id`。数据根目录需要：
+自有标注从 FiftyOne 导出。在 `data_management` 里跑 `scripts/export_box_classes_to_csv.py`，一次命令写一个划分。命令、表头和写回步骤见 [FiftyOne 框级分类全流程](../docs/box-classification.md)。导出表带 `sample_id` 和 `detection_id`，测试后才能按框写回。
+
+已有 YOLO 目录时，也可以用本仓库的 `scripts/yolo_dir_to_box_crop_csv.py` 按框展开。这条路不写 `sample_id`、`detection_id`，只适合训练和本仓库内评估。数据根目录需要：
 
 ```text
 <data-root>/
@@ -38,11 +37,17 @@ python scripts/yolo_dir_to_box_crop_csv.py \
   --data-root datasets/head_eye_open
 ```
 
-划分目录叫 `train_v301` 时，产物就是 `train_v301.csv`。人和车那组实验把表放在 `datasets/COCO_class/`，眼睛和年龄的表放在各自的数据根目录；仓库外的眼睛数据同样用这个脚本，再把 YAML 里的路径指过去。
+划分目录叫 `train_v301` 时，产物就是 `train_v301.csv`。
 
 ## CSV
 
-带标签的表：
+FiftyOne 导出的带标签表：
+
+```text
+sample_id,detection_id,path_img,class_name,class_id,cx,cy,w,h,img_w,img_h
+```
+
+YOLO 展开表可以没有前两列：
 
 ```text
 path_img,class_name,class_id,cx,cy,w,h,img_w,img_h
