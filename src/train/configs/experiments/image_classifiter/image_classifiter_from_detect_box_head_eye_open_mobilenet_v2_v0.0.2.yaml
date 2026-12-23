@@ -54,7 +54,7 @@ trainer:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
-        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002  
+        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler
@@ -157,7 +157,7 @@ model:
       class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
       init_args:
         label_smoothing: 0.0
-        weight: [0.316, 0.684]
+        weight: null
     postprocess:
       class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor
       init_args:

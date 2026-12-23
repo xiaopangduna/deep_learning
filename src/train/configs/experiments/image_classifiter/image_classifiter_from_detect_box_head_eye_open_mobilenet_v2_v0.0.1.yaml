@@ -28,7 +28,7 @@ trainer:
         save_dir: null
     - class_path: lightning.pytorch.callbacks.EarlyStopping
       init_args:
-        monitor: train_loss
+        monitor: val_loss
         min_delta: 0.00
         patience: 10  # 总轮次的 5-10%
         verbose: true
