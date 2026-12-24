@@ -56,16 +56,16 @@ data:
   class_path: lovely_deep_learning.data_module.attribute_classifier.AttributeFromDetectBoxDataModule
   init_args:
     box_scale: 1.0
-    min_side_px: 32
+    min_side_px: 64
     train_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - datasets/head-atr/public_data_lfwa_train_celeba_train_celeba_val_utkface_train_head_age_eye_open_has_glasses_has_hat_race_sex.csv
     val_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - datasets/head-atr/public_data_lfwa_test_celeba_test_utkface_test_head_age_eye_open_has_glasses_has_hat_race_sex.csv
     test_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_train_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
-      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - datasets/head-atr/public_data_lfwa_train_celeba_train_celeba_val_utkface_train_head_age_eye_open_has_glasses_has_hat_race_sex.csv
+      - datasets/head-atr/public_data_lfwa_test_celeba_test_utkface_test_head_age_eye_open_has_glasses_has_hat_race_sex.csv
     predict_csv_paths:
-      - tmp/dataset/head-atr/public_data_lfwa_test_head_age0-4_eye_open0-2_has_glasses0-2_has_hat0-2_race0-2_sex0-2.csv
+      - datasets/head-atr/public_data_lfwa_test_celeba_test_utkface_test_head_age_eye_open_has_glasses_has_hat_race_sex.csv
     attribute_columns:
       - attr_age_0
       - attr_age_1

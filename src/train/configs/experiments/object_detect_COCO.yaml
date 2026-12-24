@@ -18,17 +18,22 @@ trainer:
       init_args:
         decay: 0.9999
         tau: 2000
-    - class_path: lovely_deep_learning.callback.object_detect.SaveObjectDetectTestPredictVisualizationCallback
-      init_args:
-        save_dir: tmp
-        test_only_save_mistake: false
-        conf_thres: 0.25
-        match_iou_thres: 0.5
     - class_path: lovely_deep_learning.callback.object_detect.LogObjectDetectTrainValVisualizationCallback
       init_args:
         max_images: 4
         nrow: 2
         match_iou_thres: 0.5
+    # 测试：每个类别最多 8 张误检、8 张漏检。置信度在测试集上按 F1 选取。
+    # save_dir 省略时优先跟随本地 checkpoint，否则写到本次 log_dir。
+    - class_path: lovely_deep_learning.callback.object_detect.SaveObjectDetectTestEvaluationCallback
+      init_args:
+        max_per_bucket: 8
+        match_iou_thres: 0.5
+        conf_thres: 0.25
+    # 预测：保存高于 conf_thres 的检测框图。save_dir 省略时优先跟随本地 checkpoint。
+    - class_path: lovely_deep_learning.callback.object_detect.SaveObjectDetectPredictVisualizationCallback
+      init_args:
+        conf_thres: 0.25
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args:
         monitor: "val_loss"

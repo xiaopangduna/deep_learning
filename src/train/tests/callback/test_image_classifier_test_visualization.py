@@ -17,9 +17,10 @@ from lovely_deep_learning.callback.image_classifier import (
     SaveImageClassifierPredictVisualizationCallback,
     SaveImageClassifierTestEvaluationCallback,
 )
-from lovely_deep_learning.callback.object_detect import (
-    SaveObjectDetectTestPredictVisualizationCallback,
-)
+# 目标检测测试/预测落盘已拆成评估回调和预测回调，旧合并类已删除。
+# from lovely_deep_learning.callback.object_detect import (
+#     SaveObjectDetectTestPredictVisualizationCallback,
+# )
 
 
 class _Dataset:
@@ -192,22 +193,23 @@ def test_classification_outputs_follow_checkpoint(tmp_path, callback_class, stag
     assert callback_class(save_dir=str(tmp_path / "explicit"))._root(trainer) == tmp_path / "explicit"
 
 
-def test_detection_archive_requires_opt_in(tmp_path):
-    ckpt = tmp_path / "last.ckpt"
-    ckpt.touch()
-    trainer = SimpleNamespace(ckpt_path=ckpt)
-    callback = SaveObjectDetectTestPredictVisualizationCallback()
-    callback.on_test_epoch_start(trainer, None)
-    assert callback.save_dir is None
-    assert not (tmp_path / "evaluations").exists()
-
-    callback = SaveObjectDetectTestPredictVisualizationCallback(auto_archive=True)
-    callback.on_test_epoch_start(trainer, None)
-    assert callback.save_dir.parent == tmp_path / "evaluations" / "last"
-    callback.on_predict_epoch_start(trainer, None)
-    assert callback.save_dir.parent == tmp_path / "predictions" / "last"
-    assert callback.save_dir_pred.is_dir()
-
-    trainer.ckpt_path = None
-    callback.on_predict_epoch_start(trainer, None)
-    assert callback.save_dir is None
+# 旧检测可视化回调默认不归档，且测试/预测写在同一个类里。现已拆开并默认跟随本地 checkpoint。
+# def test_detection_archive_requires_opt_in(tmp_path):
+#     ckpt = tmp_path / "last.ckpt"
+#     ckpt.touch()
+#     trainer = SimpleNamespace(ckpt_path=ckpt)
+#     callback = SaveObjectDetectTestPredictVisualizationCallback()
+#     callback.on_test_epoch_start(trainer, None)
+#     assert callback.save_dir is None
+#     assert not (tmp_path / "evaluations").exists()
+#
+#     callback = SaveObjectDetectTestPredictVisualizationCallback(auto_archive=True)
+#     callback.on_test_epoch_start(trainer, None)
+#     assert callback.save_dir.parent == tmp_path / "evaluations" / "last"
+#     callback.on_predict_epoch_start(trainer, None)
+#     assert callback.save_dir.parent == tmp_path / "predictions" / "last"
+#     assert callback.save_dir_pred.is_dir()
+#
+#     trainer.ckpt_path = None
+#     callback.on_predict_epoch_start(trainer, None)
+#     assert callback.save_dir is None

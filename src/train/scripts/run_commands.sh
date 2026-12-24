@@ -99,16 +99,20 @@ echo >&2
 
 # ========== 排队从这里往下改 ==========
 # --trainer.fast_dev_run true
-# step '
-# uv run python scripts/train.py fit \
-#   --config configs/experiments/object_detect_COCO.yaml 
-# '
-
-# step '
-# uv run python scripts/train.py fit \
-#   --config configs/experiments/bed_4_mobilenet_v2_w035.yaml
-# '
 step '
-uv run python scripts/train.py fit \
-  --config configs/experiments/bed_4_mobilenet_v3_small.yaml
+uv run scripts/train.py fit --config configs/experiments/face_attr_LFWA_14_mobilenet_v3.yaml 
 '
+
+step '
+uv run python scripts/prelabel_yolo.py \
+  --images-dir tmp/celeba/image/images/train \
+  --label-dir tmp/celeba/image/labels_gdino-tiny \
+  --model gdino-tiny \
+  --classes head \
+  --batch 1 \
+  --device 0
+'
+# step '
+# uv run python scripts/train.py fit \
+#   --config configs/experiments/bed_4_mobilenet_v3_small.yaml
+# '
