@@ -917,14 +917,14 @@ class SaveAttributeClassifierTestEvaluationCallback(SaveDirCallback):
         max_per_bucket: 每个属性的误报或漏报最多保存的张数。
 
     Note:
-        ``save_dir`` 为空时用本次 ``trainer.log_dir``。
+        ``save_dir`` 为空时优先跟随本地 checkpoint，否则使用日志目录。
     """
 
     def __init__(self, save_dir: str | None = None, max_per_bucket: int = 8) -> None:
         """记下输出目录和每个错误桶的张数上限。
 
         Args:
-            save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
+            save_dir: 显式输出目录。为 ``None`` 时优先跟随本地 checkpoint。
             max_per_bucket: 每个属性的误报或漏报最多保存的张数。
 
         Raises:
@@ -945,6 +945,8 @@ class SaveAttributeClassifierTestEvaluationCallback(SaveDirCallback):
             pl_module: 当前模块。
         """
         self._thresholds = _validation_thresholds(trainer, pl_module)
+
+    _checkpoint_stage = "test"
 
     def on_test_epoch_start(self, trainer, pl_module) -> None:
         """清空本轮累计的概率、计数和落盘记录。
@@ -1083,7 +1085,7 @@ class SaveAttributeClassifierPredictVisualizationCallback(SaveDirCallback):
         """记下输出目录和预测图上限。
 
         Args:
-            save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
+            save_dir: 显式输出目录。为 ``None`` 时优先跟随本地 checkpoint。
             max_predict_images: 最多保存的预测图张数。为 ``None`` 时全部保存。
 
         Raises:
@@ -1103,6 +1105,8 @@ class SaveAttributeClassifierPredictVisualizationCallback(SaveDirCallback):
             pl_module: 当前模块。本回调不读取它。
         """
         self._reset_run_state()
+
+    _checkpoint_stage = "predict"
 
     def on_predict_batch_end(
         self,

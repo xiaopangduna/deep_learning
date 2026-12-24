@@ -6,10 +6,19 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pytest
 import torch
 
+from lovely_deep_learning.callback.attribute_classifier import (
+    SaveAttributeClassifierPredictVisualizationCallback,
+    SaveAttributeClassifierTestEvaluationCallback,
+)
 from lovely_deep_learning.callback.image_classifier import (
+    SaveImageClassifierPredictVisualizationCallback,
     SaveImageClassifierTestEvaluationCallback,
+)
+from lovely_deep_learning.callback.object_detect import (
+    SaveObjectDetectTestPredictVisualizationCallback,
 )
 
 
@@ -166,3 +175,39 @@ def test_checkpoint_evaluations_are_isolated_on_repeated_runs(tmp_path):
     callback.on_test_epoch_start(trainer, None)
     assert callback._prepare_output_dirs(trainer)
     assert callback.save_dir == trainer.log_dir
+
+
+@pytest.mark.parametrize(("callback_class", "stage", "folder"), [
+    (SaveImageClassifierPredictVisualizationCallback, "predict", "predictions"),
+    (SaveAttributeClassifierTestEvaluationCallback, "test", "evaluations"),
+    (SaveAttributeClassifierPredictVisualizationCallback, "predict", "predictions"),
+])
+def test_classification_outputs_follow_checkpoint(tmp_path, callback_class, stage, folder):
+    ckpt = tmp_path / "last.ckpt"
+    ckpt.touch()
+    trainer = SimpleNamespace(ckpt_path=ckpt)
+    callback = callback_class()
+    getattr(callback, f"on_{stage}_epoch_start")(trainer, None)
+    assert callback._root(trainer).parent == tmp_path / folder / "last"
+    assert callback_class(save_dir=str(tmp_path / "explicit"))._root(trainer) == tmp_path / "explicit"
+
+
+def test_detection_archive_requires_opt_in(tmp_path):
+    ckpt = tmp_path / "last.ckpt"
+    ckpt.touch()
+    trainer = SimpleNamespace(ckpt_path=ckpt)
+    callback = SaveObjectDetectTestPredictVisualizationCallback()
+    callback.on_test_epoch_start(trainer, None)
+    assert callback.save_dir is None
+    assert not (tmp_path / "evaluations").exists()
+
+    callback = SaveObjectDetectTestPredictVisualizationCallback(auto_archive=True)
+    callback.on_test_epoch_start(trainer, None)
+    assert callback.save_dir.parent == tmp_path / "evaluations" / "last"
+    callback.on_predict_epoch_start(trainer, None)
+    assert callback.save_dir.parent == tmp_path / "predictions" / "last"
+    assert callback.save_dir_pred.is_dir()
+
+    trainer.ckpt_path = None
+    callback.on_predict_epoch_start(trainer, None)
+    assert callback.save_dir is None

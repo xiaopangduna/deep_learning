@@ -29,15 +29,15 @@ class BackupDataCsvCallback(Callback):
 
     def setup(self, trainer, pl_module, stage: str) -> None:
         splits = self._STAGE_SPLITS.get(stage)
-        if splits is None:
+        if splits is None or trainer.fast_dev_run:
             return
         # Lightning broadcasts log_dir, so every rank must access it.
         log_dir = trainer.log_dir
+        if not log_dir:
+            return
         error = None
         if is_rank_zero(trainer):
             try:
-                if not log_dir:
-                    raise ValueError("the trainer has no log directory")
                 self._backup(Path(log_dir) / self.save_subdir, trainer.datamodule, splits)
             except (OSError, RuntimeError, ValueError, AttributeError) as exc:
                 error = str(exc)

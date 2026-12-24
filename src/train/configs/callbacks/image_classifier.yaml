@@ -15,4 +15,4 @@
         max_per_pair: 8               # 每个真值-预测目录最多保存的图片数，null 表示不限制
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
       init_args:
-        save_dir: tmp
+        save_dir: null  # 默认跟随本地 checkpoint

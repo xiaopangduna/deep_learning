@@ -22,7 +22,7 @@ import numpy as np
 import torch
 from torchvision.utils import make_grid
 
-from .common import finite_batch_count
+from .common import create_checkpoint_archive, finite_batch_count, is_rank_zero
 from ..dataset.object_detect import ObjectDetectDataset
 from ..utils.batch import batch_image_count, net_in_sample, stack_batch_images
 from ..utils.box import (
@@ -319,7 +319,7 @@ class LogObjectDetectTrainValVisualizationCallback(pl.Callback):
 class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
     """把测试和预测的检测图与结果表写到本地。
 
-    ``save_dir`` 为空时不写入。测试图画左预测右真值，并按 IoU 配色。
+    ``save_dir`` 为空时默认不写入。启用 `auto_archive` 后跟随本地 checkpoint。
     ``test_only_save_mistake`` 为真时只保存匹配失败的图，CSV 仍记录全部样本。
 
     Methods:
@@ -347,11 +347,13 @@ class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
         test_only_save_mistake: bool = True,
         conf_thres: float = 0.25,
         match_iou_thres: float = 0.5,
+        auto_archive: bool = False,
     ):
         """记下输出目录、错分开关和匹配阈值。
 
         Args:
-            save_dir: 写入根目录。为 ``None`` 时不写入。
+            save_dir: 显式写入根目录。
+            auto_archive: 未指定目录时，按本地 checkpoint 自动归档。
             test_only_save_mistake: 测试时是否只保存预测和真值不完全匹配的样本图。
             conf_thres: 可视化和 CSV 中保留预测的置信度阈值。
             match_iou_thres: 测试阶段 IoU 匹配与配色的阈值。
@@ -361,6 +363,7 @@ class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
         self.conf_thres = conf_thres
         self.match_iou_thres = match_iou_thres
         self.save_dir = Path(save_dir) if save_dir else None
+        self._archive_enabled = auto_archive and self.save_dir is None
         self.save_dir_test = None
         self.save_dir_pred = None
         self.csv_table_test: list = []
@@ -371,6 +374,20 @@ class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
             os.makedirs(self.save_dir_test, exist_ok=True)
             os.makedirs(self.save_dir_pred, exist_ok=True)
 
+    def _prepare_archive(self, trainer, stage):
+        if not self._archive_enabled or not is_rank_zero(trainer):
+            return
+        self.save_dir = create_checkpoint_archive(trainer, stage)
+        self.save_dir_test = None
+        self.save_dir_pred = None
+        if self.save_dir is not None:
+            directory = self.save_dir / stage
+            directory.mkdir()
+            if stage == "test":
+                self.save_dir_test = directory
+            else:
+                self.save_dir_pred = directory
+
     def on_test_epoch_start(self, trainer, pl_module):
         """清空本轮测试结果表。
 
@@ -379,6 +396,7 @@ class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
             pl_module: 当前模块。
         """
         self.csv_table_test = []
+        self._prepare_archive(trainer, "test")
         return super().on_test_epoch_start(trainer, pl_module)
 
     def on_test_batch_end(
@@ -439,6 +457,7 @@ class SaveObjectDetectTestPredictVisualizationCallback(pl.Callback):
             pl_module: 当前模块。
         """
         self.csv_table_pred = []
+        self._prepare_archive(trainer, "predict")
         return super().on_predict_epoch_start(trainer, pl_module)
 
     def on_predict_batch_end(

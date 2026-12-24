@@ -10,14 +10,9 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
-import os
 import random
-from datetime import datetime, timezone
 from pathlib import Path
-from tempfile import mkdtemp
 from typing import Any
 
 import cv2
@@ -637,50 +632,7 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         self._saved_pairs = {}
         self._class_score_rows = []
         return super().on_test_epoch_start(trainer, pl_module)
-
-    def _root(self, trainer) -> Path | None:
-        if self._save_dir_ready or self._configured_save_dir is not None:
-            return super()._root(trainer)
-        ckpt_path = getattr(trainer, "ckpt_path", None)
-        if not ckpt_path or "://" in str(ckpt_path):
-            return super()._root(trainer)
-        ckpt = Path(ckpt_path).resolve()
-        version_dir = ckpt.parent.parent if ckpt.parent.name == "checkpoints" else ckpt.parent
-        evaluations = version_dir / "evaluations" / ckpt.stem
-        evaluations.mkdir(parents=True, exist_ok=True)
-        started_at = datetime.now(timezone.utc)
-        prefix = started_at.strftime("run_%Y%m%d_%H%M%SZ_")
-        self.save_dir = Path(mkdtemp(prefix=prefix, dir=evaluations))
-        self._save_dir_ready = True
-        dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
-        manifest = {
-            "checkpoint_path": str(ckpt),
-            "started_at": started_at.isoformat(),
-            "test_csv_paths": [
-                str(Path(path).resolve()) for path in (getattr(dataset, "csv_paths", None) or ())
-            ],
-        }
-        try:
-            with ckpt.open("rb") as stream:
-                stat = os.fstat(stream.fileno())
-                digest = hashlib.sha256()
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(chunk)
-                manifest.update(
-                    checkpoint_size_bytes=stat.st_size,
-                    checkpoint_mtime_ns=stat.st_mtime_ns,
-                    checkpoint_sha256=digest.hexdigest(),
-                )
-        except OSError as exc:
-            logger.warning("无法读取 checkpoint 指纹：%s", exc)
-        try:
-            (self.save_dir / "evaluation_manifest.json").write_text(
-                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-            )
-        except OSError as exc:
-            logger.warning("无法写入测试来源记录：%s", exc)
-        logger.info("分类测试评估目录：%s", self.save_dir)
-        return self.save_dir
+    _checkpoint_stage = "test"
 
     def on_test_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
         """累计本 batch 的真值和预测，并按配置保存样本图。
@@ -972,7 +924,7 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
     """预测时写图片，并按原表复制一份后追加预测列。
 
     预测没有真值，只画预测标签。图片按预测类分目录，全部保存。
-    ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``。不进 TensorBoard。
+    ``save_dir`` 为 ``None`` 时优先跟随本地 checkpoint，否则使用日志目录。
 
     Methods:
         on_predict_epoch_start: 清空本轮预测累计和落盘状态。
@@ -994,11 +946,13 @@ class SaveImageClassifierPredictVisualizationCallback(SaveDirCallback):
         """记下输出目录。
 
         Args:
-            save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
+            save_dir: 显式输出目录。为 ``None`` 时优先跟随本地 checkpoint。
         """
         super().__init__(save_dir)
         self.save_dir_pred: Path | None = None
         self._class_score_rows: list[tuple[str, str, str, str]] = []
+
+    _checkpoint_stage = "predict"
 
     def on_predict_epoch_start(self, trainer, pl_module):
         """清空本轮预测累计和落盘状态。
