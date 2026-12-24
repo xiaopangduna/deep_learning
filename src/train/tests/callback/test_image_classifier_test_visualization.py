@@ -1,5 +1,7 @@
 """分类 test 可视化：错分目录、边框色、混淆矩阵落到 logger 目录。"""
 
+import hashlib
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -139,3 +141,28 @@ def test_stacked_collate_batch_records_prediction(tmp_path):
 
     assert callback._test_target_ids == [0]
     assert callback._test_pred_ids == [1]
+
+
+def test_checkpoint_evaluations_are_isolated_on_repeated_runs(tmp_path):
+    version_dir = tmp_path / "version_9"
+    ckpt = version_dir / "checkpoints" / "last.ckpt"
+    ckpt.parent.mkdir(parents=True)
+    ckpt.write_bytes(b"checkpoint")
+    trainer = SimpleNamespace(ckpt_path=str(ckpt), log_dir=tmp_path / "version_10")
+    callback = SaveImageClassifierTestEvaluationCallback()
+    roots = []
+    for _ in range(2):
+        callback.on_test_epoch_start(trainer, None)
+        assert callback._prepare_output_dirs(trainer)
+        roots.append(callback.save_dir)
+        manifest = json.loads((callback.save_dir / "evaluation_manifest.json").read_text())
+        assert manifest["checkpoint_path"] == str(ckpt)
+        assert manifest["checkpoint_sha256"] == hashlib.sha256(b"checkpoint").hexdigest()
+        assert callback.save_dir.parent == version_dir / "evaluations" / "last"
+    assert roots[0] != roots[1]
+    assert not trainer.log_dir.exists()
+
+    trainer.ckpt_path = None
+    callback.on_test_epoch_start(trainer, None)
+    assert callback._prepare_output_dirs(trainer)
+    assert callback.save_dir == trainer.log_dir

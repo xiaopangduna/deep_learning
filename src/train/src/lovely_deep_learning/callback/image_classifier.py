@@ -10,9 +10,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import random
+from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Any
 
 import cv2
@@ -563,7 +568,8 @@ def _draw_classification_sample(
 class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
     """测试时写错分图、混淆矩阵、逐类指标和框级分类预测表。
 
-    ``save_dir`` 为 ``None`` 时使用 ``trainer.log_dir``。错分图按
+    ``save_dir`` 为 ``None`` 时，按本地 checkpoint 创建独立评估目录；
+    无本地 checkpoint 时使用 ``trainer.log_dir``。错分图按
     ``{真值}__{预测}`` 分目录，并带按类别对固定的边框色。逐图 CSV 和
     指标表覆盖全部测试样本。
 
@@ -597,7 +603,7 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
         """记下输出目录和错分图的保存范围。
 
         Args:
-            save_dir: 写入根目录。为 ``None`` 时用本次运行的 ``trainer.log_dir``。
+            save_dir: 显式输出目录。为 ``None`` 时优先跟随本地 checkpoint。
             test_only_save_mistake: 测试时是否只保存预测错误的样本图。
             max_per_pair: 每个真值-预测目录最多保存的图片数。默认 8。为 ``None`` 时不限制。
 
@@ -623,12 +629,58 @@ class SaveImageClassifierTestEvaluationCallback(SaveDirCallback):
             trainer: 当前训练器。
             pl_module: 当前模块。
         """
+        self._reset_root()
+        self.save_dir_test = None
         self.csv_table_test = []
         self._test_target_ids = []
         self._test_pred_ids = []
         self._saved_pairs = {}
         self._class_score_rows = []
         return super().on_test_epoch_start(trainer, pl_module)
+
+    def _root(self, trainer) -> Path | None:
+        if self._save_dir_ready or self._configured_save_dir is not None:
+            return super()._root(trainer)
+        ckpt_path = getattr(trainer, "ckpt_path", None)
+        if not ckpt_path or "://" in str(ckpt_path):
+            return super()._root(trainer)
+        ckpt = Path(ckpt_path).resolve()
+        version_dir = ckpt.parent.parent if ckpt.parent.name == "checkpoints" else ckpt.parent
+        evaluations = version_dir / "evaluations" / ckpt.stem
+        evaluations.mkdir(parents=True, exist_ok=True)
+        started_at = datetime.now(timezone.utc)
+        prefix = started_at.strftime("run_%Y%m%d_%H%M%SZ_")
+        self.save_dir = Path(mkdtemp(prefix=prefix, dir=evaluations))
+        self._save_dir_ready = True
+        dataset = _loader_dataset(getattr(trainer, "test_dataloaders", None))
+        manifest = {
+            "checkpoint_path": str(ckpt),
+            "started_at": started_at.isoformat(),
+            "test_csv_paths": [
+                str(Path(path).resolve()) for path in (getattr(dataset, "csv_paths", None) or ())
+            ],
+        }
+        try:
+            with ckpt.open("rb") as stream:
+                stat = os.fstat(stream.fileno())
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                manifest.update(
+                    checkpoint_size_bytes=stat.st_size,
+                    checkpoint_mtime_ns=stat.st_mtime_ns,
+                    checkpoint_sha256=digest.hexdigest(),
+                )
+        except OSError as exc:
+            logger.warning("无法读取 checkpoint 指纹：%s", exc)
+        try:
+            (self.save_dir / "evaluation_manifest.json").write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError as exc:
+            logger.warning("无法写入测试来源记录：%s", exc)
+        logger.info("分类测试评估目录：%s", self.save_dir)
+        return self.save_dir
 
     def on_test_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
         """累计本 batch 的真值和预测，并按配置保存样本图。

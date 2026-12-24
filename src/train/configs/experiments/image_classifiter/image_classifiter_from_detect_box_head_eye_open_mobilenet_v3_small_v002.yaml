@@ -18,7 +18,7 @@ trainer:
         seed: 0
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestEvaluationCallback
       init_args:
-        save_dir: null      # null：写入本次 test 的 logger 目录 logs/.../version_N
+        save_dir: null  # 默认跟随本地 checkpoint
         test_only_save_mistake: true  # 只保存预测错误的样本，按 真值__预测 分目录
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
       init_args:

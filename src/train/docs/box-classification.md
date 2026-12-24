@@ -57,9 +57,9 @@ sample_id,detection_id,path_img,class_name,class_id,cx,cy,w,h,img_w,img_h
 
 ### 3. 测试
 
-`test` 用带真值的测试表跑一次完整评估。配置用该次训练写出的 `config.yaml`，权重用选定的 checkpoint。测试会新建一个 logger version，产物写到这次 `test` 的日志目录。
+`test` 用带真值的测试表跑一次完整评估。配置用该次训练写出的 `config.yaml`，权重用选定的 checkpoint。
 
-`SaveImageClassifierTestEvaluationCallback` 在 `save_dir` 为 `null` 时写入本次 `trainer.log_dir`。一次测试会留下：
+`SaveImageClassifierTestEvaluationCallback` 优先使用显式 `save_dir`。为 `null` 时，每次测试在本地 checkpoint 对应的 `evaluations/<权重文件名去掉后缀>/` 下创建独立目录，并记录 checkpoint 路径、指纹和测试 CSV。没有本地 checkpoint 时回退到 `trainer.log_dir`。一次测试会留下：
 
 | 产物 | 内容 |
 |------|------|
@@ -73,7 +73,7 @@ sample_id,detection_id,path_img,class_name,class_id,cx,cy,w,h,img_w,img_h
 写回 FiftyOne 用的是最后这份扩表，路径形如：
 
 ```text
-logs/<实验名>/version_N/<测试表文件名>.csv
+logs/<实验名>/version_N/evaluations/last/run_<时间和随机后缀>/<测试表文件名>.csv
 ```
 
 扩表按原测试 CSV 的文件名复制。原表不改。没跑到的框这三列留空。原测试表必须带 `detection_id`，否则回调会跳过扩表，后面无法写回。`min_side_px`、`class_groups` 筛掉的框仍留在扩表里，预测列为空。
