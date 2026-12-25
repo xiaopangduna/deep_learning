@@ -99,20 +99,35 @@ echo >&2
 
 # ========== 排队从这里往下改 ==========
 # --trainer.fast_dev_run true
-step '
-uv run scripts/train.py fit --config configs/experiments/face_attr_LFWA_14_mobilenet_v3.yaml 
-'
+# 先从 ImageNet version_13 最后一次保存的训练状态恢复。
+imagenet_run=logs/image_classifiter_IMAGE_NET/version_13
+step "uv run python scripts/train.py fit --config ${imagenet_run}/config.yaml --ckpt_path ${imagenet_run}/checkpoints/last.ckpt"
 
-step '
-uv run python scripts/prelabel_yolo.py \
-  --images-dir tmp/celeba/image/images/train \
-  --label-dir tmp/celeba/image/labels_gdino-tiny \
-  --model gdino-tiny \
-  --classes head \
-  --batch 1 \
-  --device 0
-'
+# 睁闭眼分类。按列表顺序串行执行，删去版本号即可跳过对应实验。
+eye_config_prefix=configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
+for version in 0.1.1 0.1.2 0.1.3 0.1.4 0.1.5 0.1.6 0.1.7 0.1.8 0.1.9; do
+  step "uv run python scripts/train.py fit --config ${eye_config_prefix}_v${version}.yaml"
+done
+
+# 其他任务保留为示例，默认不执行。
+# step '
+# uv run scripts/train.py fit --config configs/experiments/face_attr_LFWA_14_mobilenet_v3.yaml
+# '
+
+# step '
+# uv run python scripts/prelabel_yolo.py \
+#   --images-dir tmp/celeba/image/images/train \
+#   --label-dir tmp/celeba/image/labels_gdino-tiny \
+#   --model gdino-tiny \
+#   --classes head \
+#   --batch 1 \
+#   --device 0
+# '
 # step '
 # uv run python scripts/train.py fit \
 #   --config configs/experiments/bed_4_mobilenet_v3_small.yaml
+# '
+# step '
+# uv run python scripts/train.py fit \
+#   --config configs/experiments/object_detect_COCO.yaml
 # '

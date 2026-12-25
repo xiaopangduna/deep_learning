@@ -41,12 +41,14 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
         self,
         unfreeze_layers: Sequence[str],
         unfreeze_epoch: int,
+        train_bn: bool = True,
     ) -> None:
         """记下始终可训练的层和解冻轮次。
 
         Args:
             unfreeze_layers: 从第 0 轮起保持可训练的层名。
             unfreeze_epoch: 解冻其余层的 epoch。
+            train_bn: 冻结期间是否训练冻结层内的 BatchNorm。
 
         Raises:
             ValueError: ``unfreeze_layers`` 为空。
@@ -55,6 +57,7 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
         super().__init__()
         self._unfreeze_layers: tuple[str, ...] = tuple(dict.fromkeys(unfreeze_layers))
         self._unfreeze_epoch = int(unfreeze_epoch)
+        self._train_bn = train_bn
         self._frozen_layers: tuple[str, ...] = ()
         self._did_unfreeze: bool = False
         self._unfrozen_names: list[str] = []
@@ -116,7 +119,7 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
         self._frozen_layers = self._derive_frozen(dag)
         if not self._frozen_layers:
             return
-        self.freeze([dag.layers[name] for name in self._frozen_layers], train_bn=True)
+        self.freeze([dag.layers[name] for name in self._frozen_layers], train_bn=self._train_bn)
 
     @override
     def finetune_function(
