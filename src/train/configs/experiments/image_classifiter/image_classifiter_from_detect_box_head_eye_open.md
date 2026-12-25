@@ -1,53 +1,51 @@
-# 睁眼框级分类
+# 睁眼／闭眼框级分类
 
 两种模型共用这份操作说明。
 
-- [MobileNetV2](image_classifiter_from_detect_box_head_eye_open_mobilenet_v2.yaml)
+- [MobileNetV2](image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v0.1.1.yaml)
 - [MobileNetV3-Small](image_classifiter_from_detect_box_head_eye_open_mobilenet_v3_small_v002.yaml)
 
-FiftyOne 启动、字段约定、测试产物和回写规则见[框级分类全流程](../../../docs/box-classification.md)。
+FiftyOne 启动和测试产物见[框级分类全流程](../../../docs/box-classification.md)。
 
-## 1. 导出睁眼数据
+## 1. 导出训练集和评估集
 
-数据集是 `BBM08S_head`，训练 tag 是 `train_v302`，测试 tag 是 `test_v302`。
-
-命令中的 `PROJECT_ROOT` 指项目 `2026_09_baby_monitor_08S` 的根目录，执行前请在 shell 中设置该变量，并将 `/path/to/dataset` 换成实际数据目录。
+在 `BBM08S_head` 中分别导出训练标签 `train` 和评估标签 `test_v302`。如果使用其他训练标签，先确认训练和评估样本互不重叠。在运行导出命令的终端中设置项目根目录。若项目在其他位置，替换为实际的绝对路径。
 
 ```bash
+export FIFTYONE_DATABASE_URI=mongodb://127.0.0.1:27017
+export PROJECT_ROOT="/home/huangwenhua/project/2026_09_baby_monitor_08S"
 cd "$PROJECT_ROOT/src/data_management"
 
-uv run python scripts/export_box_classes_to_csv.py   --dataset BBM08S_head   --out-dir /home/huangwenhua/project/2026_09_baby_monitor_08S/src/deep_learning/src/train/datasets/head-eye_open/v302_eye_cls   --sample-tags train_v302   --classes head-eye_open_0,head-eye_open_1,head-eye_open_2   
+out_dir="$PROJECT_ROOT/src/deep_learning/src/train/datasets/head-eye_open/v302_boxes"
+label_tags=head-eye_open_0,head-eye_open_1,head-eye_open_2
 
-uv run python scripts/export_box_classes_to_csv.py   --dataset BBM08S_head   --out-dir /home/huangwenhua/project/2026_09_baby_monitor_08S/src/deep_learning/src/train/datasets/head-eye_open/v302_eye_cls   --sample-tags test_v302   --classes head-eye_open_0,head-eye_open_1,head-eye_open_2   
+uv run python scripts/export_boxes_to_csv.py \
+  --dataset BBM08S_head --out-dir "$out_dir" --name train \
+  --sample-tags train --labels head --label-tags "$label_tags"
 
+uv run python scripts/export_boxes_to_csv.py \
+  --dataset BBM08S_head --out-dir "$out_dir" --name test_v302 \
+  --sample-tags test_v302 --labels head --label-tags "$label_tags"
 ```
 
-训练集和测试集用同一份 `--classes`，顺序也相同。上面只导出睁眼 `2` 和闭眼 `0`，`class_id` 分别是 `0` 和 `1`，与当前睁眼实验的两类输出对齐。若还要保留半睁眼，把 `--classes` 写成三类，并同步改 YAML 的分类头维数和 `class_groups`。
-
-导出后的目录：
-
-```text
-/path/to/dataset/eye/v302_eye_cls/
-├── train_v302.csv
-├── train_v302.json
-├── test_v302.csv
-└── test_v302.json
-```
+两次导出使用相同的 `--label-tags` 顺序，原始 `class_id` 依次为 `0`（睁眼）、`1`（半睁眼）、`2`（闭眼）。分类使用一框一行的 `train.csv` 和 `test_v302.csv`。每次导出的 `.samples.csv` 是图片清单，`.json` 记录类别映射和统计。移动 CSV 时按新目录重算相对 `path_img`。
 
 ## 2. 配置并训练
 
-两份表使用相同的类别顺序。重新导出后，睁眼 `head-eye_open_0` 是 `class_id=0`，闭眼 `head-eye_open_2` 是 `class_id=1`。若要加入半睁眼，三个环节都要使用同一份三类列表，并同步调整分类头输出维数和 `class_groups`。
-
-把实验 YAML 的 CSV 路径改成这些文件。当前睁眼配置示例：
+把所选实验 YAML 中 `data.init_args` 的对应字段改为以下值，其他数据参数沿用该实验配置。
 
 ```yaml
-train_csv_paths: [/path/to/dataset/eye/v302_eye_cls/train_v302.csv]
-val_csv_paths: [/path/to/dataset/eye/v302_eye_cls/test_v302.csv]
-test_csv_paths: [/path/to/dataset/eye/v302_eye_cls/test_v302.csv]
-predict_csv_paths: [/path/to/dataset/eye/v302_eye_cls/test_v302.csv]
+train_csv_paths: [datasets/head-eye_open/v302_boxes/train.csv]
+val_csv_paths: [datasets/head-eye_open/v302_boxes/test_v302.csv]
+test_csv_paths: [datasets/head-eye_open/v302_boxes/test_v302.csv]
+predict_csv_paths: [datasets/head-eye_open/v302_boxes/test_v302.csv]
+key_map: {"img_path": "path_img", "class_name": "label_tag", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
+class_groups:
+  0: [0]
+  1: [2]
 ```
 
-当前仓库里的睁眼 YAML 仍指向旧表，并且用 `class_groups` 把原始 id `2` 映成训练 id `1`。按上面的流程重导两类表之后，把 CSV 路径改到新表，并让训练 id 与导出 `class_id` 一致，再训练、测试、写回。
+模型的 `num_classes` 保持为 `2`。上面的 `class_groups` 会过滤半睁眼，并把原始闭眼类别 `2` 映射为模型类别 `1`。
 
 在本仓库执行。`fit` 每个 epoch 在验证集上算指标，并按 YAML 里的 `EarlyStopping`、`ModelCheckpoint` 存权重。睁眼实验里 checkpoint 看 `val_acc_macro`。
 
@@ -55,7 +53,7 @@ predict_csv_paths: [/path/to/dataset/eye/v302_eye_cls/test_v302.csv]
 cd "$PROJECT_ROOT/src/deep_learning/src/train"
 
 uv run python scripts/train.py fit \
-  --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2.yaml
+  --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v0.1.1.yaml
 ```
 
 MobileNetV3-Small 换成：
@@ -69,7 +67,7 @@ uv run python scripts/train.py fit \
 
 ```bash
 uv run python scripts/train.py fit \
-  --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2.yaml \
+  --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v0.1.1.yaml \
   --trainer.fast_dev_run true
 ```
 
@@ -79,8 +77,8 @@ uv run python scripts/train.py fit \
 
 ```bash
 uv run python scripts/train.py fit \
-  --config logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002/version_0/config.yaml \
-  --ckpt_path logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002/version_0/checkpoints/last.ckpt \
+  --config logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/config.yaml \
+  --ckpt_path logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/checkpoints/last.ckpt \
   --trainer.logger.init_args.version 0
 ```
 
@@ -90,11 +88,11 @@ uv run python scripts/train.py fit \
 
 ```bash
 uv run python scripts/train.py test \
-  --config logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002/version_0/config.yaml \
-  --ckpt_path logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002/version_0/checkpoints/last.ckpt
+  --config logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/config.yaml \
+  --ckpt_path logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/checkpoints/last.ckpt
 ```
 
-用实际训练生成的 `config.yaml` 和 checkpoint 替换示例路径。回写使用本次测试日志目录生成的 `test_v302.csv`。
+用实际训练生成的 `config.yaml` 和 checkpoint 替换示例路径。回写使用本次测试生成的扩列版 `test_v302.csv`，其中保留原始 `class_id` 并添加 `pred_class_id`。
 
 ## 4. 回写 FiftyOne
 
@@ -103,10 +101,10 @@ cd "$PROJECT_ROOT/src/data_management"
 
 uv run python scripts/update_detection_pred_and_eval_tags_from_box_class_prediction_csv.py \
   --dataset BBM08S_head \
-  --csv "$PROJECT_ROOT/src/deep_learning/src/train"/logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v002/version_1/test_v302.csv \
-  --classes head-eye_open_0,head-eye_open_2 \
+  --csv /path/to/evaluations/run/test_v302.csv \
+  --classes head-eye_open_0:0,head-eye_open_2:2 \
   --sample-tag eye_v302_pred \
   --dry-run
 ```
 
-核对匹配数与异常行后，移除 `--dry-run` 执行回写。
+将 `--csv` 换成本次测试生成的扩列表路径。`--classes` 按模型输出顺序列出类别，冒号后的数字是导出表中的原始类别 ID。核对匹配数与异常行后，移除 `--dry-run` 执行回写。

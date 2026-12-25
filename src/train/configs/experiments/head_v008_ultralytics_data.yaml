@@ -1,0 +1,8 @@
+# Dataset configuration for body_head_face/scripts/train.py.
+path: /home/huangwenhua/project/dataset/head/test
+train: images/train_v008
+val: images/test_v001
+test: images/test_v001
+channels: 1
+names:
+  0: head
