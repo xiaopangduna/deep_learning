@@ -57,6 +57,13 @@ class ObjectDetectDataModule(BaseDataModule):
         stack_train_images: bool = False,
         pack_train_targets: bool = False,
         mosaic_buffer_sampling: bool = False,
+        yolo_train_aug: bool = False,
+        yolo_scale: float = 0.5,
+        yolo_translate: float = 0.1,
+        yolo_hsv_h: float = 0.015,
+        yolo_hsv_s: float = 0.7,
+        yolo_hsv_v: float = 0.4,
+        yolo_fliplr: float = 0.5,
         **kwargs,
     ) -> None:
         """记下检测配置。类别映射留到 setup 再解析。
@@ -73,6 +80,13 @@ class ObjectDetectDataModule(BaseDataModule):
             stack_train_images: 在训练 collate 中堆叠同尺寸图像。
             pack_train_targets: 在训练 collate 中合并检测标签。
             mosaic_buffer_sampling: 训练时从 worker 缓冲池抽取 Mosaic 辅图。
+            yolo_train_aug: 训练集按官方做仿射、HSV 和左右翻转。验证集不启用。
+            yolo_scale: 官方 scale。
+            yolo_translate: 官方 translate。
+            yolo_hsv_h: 官方 hsv_h。
+            yolo_hsv_s: 官方 hsv_s。
+            yolo_hsv_v: 官方 hsv_v。
+            yolo_fliplr: 官方 fliplr。
             **kwargs: 交给 BaseDataModule，包括四段 CSV、变换、batch、worker 和 sampler_cfg。
         """
         super().__init__(**kwargs)
@@ -88,6 +102,13 @@ class ObjectDetectDataModule(BaseDataModule):
         self.stack_train_images = stack_train_images
         self.pack_train_targets = pack_train_targets
         self.mosaic_buffer_sampling = mosaic_buffer_sampling
+        self.yolo_train_aug = bool(yolo_train_aug)
+        self.yolo_scale = float(yolo_scale)
+        self.yolo_translate = float(yolo_translate)
+        self.yolo_hsv_h = float(yolo_hsv_h)
+        self.yolo_hsv_s = float(yolo_hsv_s)
+        self.yolo_hsv_v = float(yolo_hsv_v)
+        self.yolo_fliplr = float(yolo_fliplr)
 
     def setup(self, stage: str | None = None) -> None:
         """按 stage 建检测数据集。stage 为空时四个阶段都建。
@@ -170,6 +191,13 @@ class ObjectDetectDataModule(BaseDataModule):
             stack_images=self.stack_train_images,
             pack_targets=self.pack_train_targets,
             mosaic_buffer_sampling=self.mosaic_buffer_sampling,
+            yolo_train_aug=self.yolo_train_aug,
+            yolo_scale=self.yolo_scale,
+            yolo_translate=self.yolo_translate,
+            yolo_hsv_h=self.yolo_hsv_h,
+            yolo_hsv_s=self.yolo_hsv_s,
+            yolo_hsv_v=self.yolo_hsv_v,
+            yolo_fliplr=self.yolo_fliplr,
         )
         self.val_dataset = self._make_dataset(
             self.val_csv_paths,

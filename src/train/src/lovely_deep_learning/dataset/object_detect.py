@@ -18,6 +18,7 @@ import cv2
 from torchvision import tv_tensors
 
 from ..transforms.mosaic import mosaic4, resize_long_side
+from ..transforms.yolo_train import apply_yolo_train_augment
 from ..utils.batch import collate_stacked_net_in, prepare_net_in_sample, unwrap_tv_tensor
 from ..utils.box import cxcywh_pixels_to_xyxy_numpy, xyxy_abs_pixels_to_xywh_norm
 from ..utils.plot import (
@@ -81,6 +82,13 @@ class ObjectDetectDataset(ImageDataset):
         stack_images: bool = False,
         pack_targets: bool = False,
         mosaic_buffer_sampling: bool = False,
+        yolo_train_aug: bool = False,
+        yolo_scale: float = 0.5,
+        yolo_translate: float = 0.1,
+        yolo_hsv_h: float = 0.015,
+        yolo_hsv_s: float = 0.7,
+        yolo_hsv_v: float = 0.4,
+        yolo_fliplr: float = 0.5,
     ):
         """读入图像表，有标签列时记下标签路径。
 
@@ -96,6 +104,13 @@ class ObjectDetectDataset(ImageDataset):
             mosaic_size: 拼图前每张图的长边像素。
             mosaic_buffer_sampling: 从当前 worker 缓冲中抽取不同辅图，缺额从全库补齐。
             channels: 读图通道数，1 或 3。
+            yolo_train_aug: 为真时按官方训练做仿射、HSV 和左右翻转，输出边长为 mosaic_size。
+            yolo_scale: 官方 scale。
+            yolo_translate: 官方 translate。
+            yolo_hsv_h: 官方 hsv_h。
+            yolo_hsv_s: 官方 hsv_s。
+            yolo_hsv_v: 官方 hsv_v。
+            yolo_fliplr: 官方 fliplr。
 
         Raises:
             FileNotFoundError: CSV 不存在。
@@ -123,6 +138,13 @@ class ObjectDetectDataset(ImageDataset):
         self.stack_images = stack_images
         self.pack_targets = pack_targets
         self.mosaic_buffer_sampling = mosaic_buffer_sampling
+        self.yolo_train_aug = bool(yolo_train_aug)
+        self.yolo_scale = float(yolo_scale)
+        self.yolo_translate = float(yolo_translate)
+        self.yolo_hsv_h = float(yolo_hsv_h)
+        self.yolo_hsv_s = float(yolo_hsv_s)
+        self.yolo_hsv_v = float(yolo_hsv_v)
+        self.yolo_fliplr = float(yolo_fliplr)
         self.image_channels = int(channels)
         self._has_label = "object_label_path" in self.sample_path_table.columns
         self._img_paths: list[str] | None = None
@@ -417,6 +439,8 @@ class ObjectDetectDataset(ImageDataset):
             boxes_list.append(xyxy_j)
             cls_list.append(cls_j)
         canvas, xyxy, cls = mosaic4(images, boxes_list, cls_list, imgsz=self.mosaic_size)
+        if self.yolo_train_aug:
+            canvas, xyxy, cls = self._apply_yolo_train_aug(canvas, xyxy, cls, mosaic=True)
         hw = (int(canvas.shape[0]), int(canvas.shape[1]))
         rel = ObjectDetectDataset._cxcywh_rel_from_xyxy(xyxy, hw)
         img_path = str(self.sample_path_table["img_path"].iloc[index])
@@ -434,8 +458,32 @@ class ObjectDetectDataset(ImageDataset):
                 bboxes_cxcywh_rel, img_shape
             )
         )
+        if self.yolo_train_aug:
+            img_np, bboxes_abs_xyxy, cls = self._apply_yolo_train_aug(
+                img_np, bboxes_abs_xyxy, cls, mosaic=False
+            )
+            img_shape = img_np.shape
+            bboxes_cxcywh_rel = ObjectDetectDataset._cxcywh_rel_from_xyxy(
+                bboxes_abs_xyxy, (int(img_shape[0]), int(img_shape[1]))
+            )
         return self._finish_item(
             img_path, img_shape, img_np, cls, bboxes_cxcywh_rel, bboxes_abs_xyxy
+        )
+
+    def _apply_yolo_train_aug(self, img, xyxy, cls, *, mosaic: bool):
+        """按官方训练增强处理一张图。输出边长是 mosaic_size。"""
+        return apply_yolo_train_augment(
+            img,
+            xyxy,
+            cls,
+            imgsz=self.mosaic_size,
+            mosaic=mosaic,
+            scale=self.yolo_scale,
+            translate=self.yolo_translate,
+            hsv_h=self.yolo_hsv_h,
+            hsv_s=self.yolo_hsv_s,
+            hsv_v=self.yolo_hsv_v,
+            fliplr=self.yolo_fliplr,
         )
 
     def _finish_item(

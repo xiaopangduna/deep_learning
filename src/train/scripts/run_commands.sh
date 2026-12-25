@@ -98,26 +98,37 @@ echo "仓库根: $PWD" >&2
 echo >&2
 
 # ========== 排队从这里往下改 ==========
-# --trainer.fast_dev_run true
-# 先从 ImageNet version_13 最后一次保存的训练状态恢复。
-imagenet_run=logs/image_classifiter_IMAGE_NET/version_13
-step "uv run python scripts/train.py fit --config ${imagenet_run}/config.yaml --ckpt_path ${imagenet_run}/checkpoints/last.ckpt"
+# CelebA test 多模型预标注对比（6 大类各自最强档位，按实测从快到慢排队）。
+prelabel_csv=tmp/celeba/test/public_data__celeba_test__head.samples.csv
+prelabel_refer=tmp/celeba/test/public_data__refer__head.csv
+prelabel_out_dir=tmp/celeba/test
 
-# 睁闭眼分类。按列表顺序串行执行，删去版本号即可跳过对应实验。
-eye_config_prefix=configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
-for version in 0.1.1 0.1.2 0.1.3 0.1.4 0.1.5 0.1.6 0.1.7 0.1.8 0.1.9; do
-  step "uv run python scripts/train.py fit --config ${eye_config_prefix}_v${version}.yaml"
-done
+step "uv run python scripts/prelabel_yolo.py --csv ${prelabel_csv} --out ${prelabel_out_dir}/prelabel_yoloworld-l.csv --model yoloworld-l --classes head --conf 0.25 --batch 16 --device 0"
+step "uv run python scripts/prelabel_yolo.py --csv ${prelabel_csv} --out ${prelabel_out_dir}/prelabel_yoloe-l.csv --model yoloe-l --classes head --conf 0.25 --batch 16 --device 0"
+step "uv run python scripts/prelabel_yolo.py --csv ${prelabel_csv} --out ${prelabel_out_dir}/prelabel_yoloe-vp-l.csv --model yoloe-vp-l --classes head --refer-csv ${prelabel_refer} --conf 0.2 --batch 16 --device 0"
+step "uv run python scripts/prelabel_yolo.py --csv ${prelabel_csv} --out ${prelabel_out_dir}/prelabel_florence2-large.csv --model florence2-large --classes head --batch 8 --device 0"
+step "uv run python scripts/prelabel_yolo.py --csv ${prelabel_csv} --out ${prelabel_out_dir}/prelabel_gdino-base.csv --model gdino-base --classes head --conf 0.25 --batch 2 --device 0"
+step "uv run python scripts/prelabel_yolo.py --csv ${prelabel_csv} --out ${prelabel_out_dir}/prelabel_owlv2-large.csv --model owlv2-large --classes head --conf 0.1 --batch 4 --device 0"
 
 # 其他任务保留为示例，默认不执行。
+# # --trainer.fast_dev_run true
+# # 先从 ImageNet version_13 最后一次保存的训练状态恢复。
+# imagenet_run=logs/image_classifiter_IMAGE_NET/version_13
+# step "uv run python scripts/train.py fit --config ${imagenet_run}/config.yaml --ckpt_path ${imagenet_run}/checkpoints/last.ckpt"
+#
+# # 睁闭眼分类。按列表顺序串行执行，删去版本号即可跳过对应实验。
+# eye_config_prefix=configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
+# for version in 0.1.1 0.1.2 0.1.3 0.1.4 0.1.5 0.1.6 0.1.7 0.1.8 0.1.9; do
+#   step "uv run python scripts/train.py fit --config ${eye_config_prefix}_v${version}.yaml"
+# done
 # step '
 # uv run scripts/train.py fit --config configs/experiments/face_attr_LFWA_14_mobilenet_v3.yaml
 # '
 
 # step '
 # uv run python scripts/prelabel_yolo.py \
-#   --images-dir tmp/celeba/image/images/train \
-#   --label-dir tmp/celeba/image/labels_gdino-tiny \
+#   --csv tmp/celeba/image/train.samples.csv \
+#   --out tmp/celeba/image/prelabel_gdino-tiny.csv \
 #   --model gdino-tiny \
 #   --classes head \
 #   --batch 1 \

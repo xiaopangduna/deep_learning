@@ -126,6 +126,24 @@ def build_musgd_param_groups(
     return groups
 
 
+def yolo_nbs_accumulate(batch_size: int, nbs: int = 64) -> tuple[int, float]:
+    """按官方 ``nbs`` 计算梯度累积步数和权重衰减倍率。
+
+    Args:
+        batch_size: 训练微批大小。
+        nbs: 名义 batch，官方默认 64。
+
+    Returns:
+        ``(accumulate, decay_scale)``。``decay_scale = batch * accumulate / nbs``。
+    """
+    batch = int(batch_size)
+    nominal = int(nbs)
+    if batch < 1 or nominal < 1:
+        raise ValueError(f"batch_size 和 nbs 须为正，收到 batch_size={batch_size}, nbs={nbs}")
+    accumulate = max(round(nominal / batch), 1)
+    return accumulate, batch * accumulate / nominal
+
+
 def yolo_linear_lf(epochs: int, lrf: float) -> Callable[[int], float]:
     """线性学习率系数，公式是 (1 - epoch / epochs) * (1 - lrf) + lrf。
 

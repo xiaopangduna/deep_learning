@@ -5,7 +5,8 @@
 # momentum 0.9，warmup_bias_lr 运行时为 0。验证 batch 是训练 batch 的 2 倍。
 # best 按 fitness = 0.1*mAP50 + 0.9*mAP50-95。
 # 跑满 300 轮，第 215 轮 mAP50-95=0.79583 最高；一轮大约 205 秒。
-# 拼图概率写在 data.mosaic，训练全程为 1.0。仿射、HSV、翻转不在这条配置里。
+# 拼图概率写在 data.mosaic。yolo_train_aug 打开后按官方仿射、HSV 和左右翻转。
+# batch=32，nbs=64，梯度累积 2 步。warmup_bias_lr=0.1。
 # 预训练 yolov8n.pt 是 3 通道、nc=80，形状不匹配的首层卷积和分类头权重会跳过载入。
 #
 # 用法（在 src/train 下）：
@@ -20,7 +21,7 @@ trainer:
   precision: 16-mixed
   deterministic: false
   benchmark: true
-  accumulate_grad_batches: 1
+  accumulate_grad_batches: 2
   callbacks:
     - class_path: lovely_deep_learning.callback.ema.ModelEMACallback
       init_args:
@@ -91,22 +92,23 @@ data:
     map_class_id_to_class_name: {0: head}
     norm_mean: null
     norm_std: null
-    batch_size: 48
+    batch_size: 32
     num_workers: 8
-    # mosaic 是拼图概率。拼图在训练集 Dataset 内完成，下面的变换只处理拼完的一张图。
+    # mosaic 是拼图概率。yolo_train_aug 打开后，拼图结果按官方仿射收到 mosaic_size，不再整图 Resize。
     mosaic: 1.0
     mosaic_buffer_sampling: true
     mosaic_size: 640
+    yolo_train_aug: true
+    yolo_scale: 0.5
+    yolo_translate: 0.1
+    yolo_hsv_h: 0.015
+    yolo_hsv_s: 0.7
+    yolo_hsv_v: 0.4
+    yolo_fliplr: 0.5
     channels: 1
     stack_train_images: true
     pack_train_targets: true
-    transform_train:
-      class_path: torchvision.transforms.v2.Compose
-      init_args:
-        transforms:
-          - class_path: torchvision.transforms.v2.Resize
-            init_args:
-              size: [640, 640]
+    transform_train: null
     transform_val:
       class_path: lovely_deep_learning.transforms.letterbox.LetterBox
       init_args:
@@ -120,7 +122,8 @@ model:
     yolo_param_groups: true
     head_lr_gain: 3.0
     warmup_epochs: 3.0
-    warmup_bias_lr: 0.0
+    nbs: 64
+    warmup_bias_lr: 0.1
     warmup_momentum: 0.8
     lrf: 0.01
     optimizer_cfg:

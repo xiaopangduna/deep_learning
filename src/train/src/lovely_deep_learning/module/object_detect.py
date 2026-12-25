@@ -23,6 +23,7 @@ from .yolo_optim import (
     full_epoch_batches,
     split_yolo_param_groups,
     yolo_linear_lf,
+    yolo_nbs_accumulate,
 )
 
 
@@ -90,6 +91,7 @@ class ObjectDetectModule(BaseModule):
         warmup_momentum: float = 0.8,
         lrf: float = 0.01,
         head_lr_gain: float = 3.0,
+        nbs: int = 64,
         **kwargs: Any,
     ) -> None:
         """记下检测侧的参数分组和热身参数。
@@ -101,6 +103,7 @@ class ObjectDetectModule(BaseModule):
             warmup_momentum: 热身起始动量。
             lrf: 线性衰减结束时的学习率系数。
             head_lr_gain: MuSGD 分类头学习率相对基础学习率的倍数。
+            nbs: 名义 batch。按官方公式计算梯度累积，并缩放权重衰减。
             **kwargs: 交给 BaseModule，包括 model_cfg、optimizer_cfg、lr_scheduler_cfg、损失、后处理、指标和 channels_last。
         """
         super().__init__(**kwargs)
@@ -110,6 +113,7 @@ class ObjectDetectModule(BaseModule):
         self.warmup_momentum = float(warmup_momentum)
         self.lrf = float(lrf)
         self.head_lr_gain = float(head_lr_gain)
+        self.nbs = int(nbs)
         # configure_optimizers 会按 trainer.max_epochs 重算。这里先按 500 轮占位。
         self._yolo_lf = yolo_linear_lf(500, self.lrf)
 
@@ -138,6 +142,7 @@ class ObjectDetectModule(BaseModule):
         momentum = float(args.get("momentum", 0.937))
         nesterov = bool(args.get("nesterov", True))
         decay = float(args.get("weight_decay", 5.0e-4))
+        decay = self._apply_nbs(decay)
         class_name = str(parsed.get("class_path", "")).rsplit(".", 1)[-1]
         # MuSGD 的分类头学习率乘 head_lr_gain。SGD 的第 0 组是不衰减的 bias。
         if class_name == "MuSGD":
@@ -305,6 +310,21 @@ class ObjectDetectModule(BaseModule):
                 prog_bar=False,
             )
 
+
+    def _apply_nbs(self, decay: float) -> float:
+        """按 nbs 设置梯度累积，并返回缩放后的权重衰减。
+
+        拿不到训练 batch 时不改累积步数，权重衰减保持原值。
+        """
+        trainer = getattr(self, "trainer", None)
+        datamodule = getattr(trainer, "datamodule", None) if trainer is not None else None
+        batch = getattr(datamodule, "batch_size", None)
+        if batch is None:
+            return float(decay)
+        accumulate, scale = yolo_nbs_accumulate(int(batch), self.nbs)
+        if trainer is not None:
+            trainer.accumulate_grad_batches = int(accumulate)
+        return float(decay) * float(scale)
 
     def _fuse_for_standalone_eval(self) -> None:
         """独立验证或测试时合并 Conv 与 BN，fit 中的验证不合并。"""

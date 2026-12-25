@@ -1,6 +1,7 @@
 # RGB 对照实验：与官方 YOLO 训练对齐数据、100 轮和初始学习率 0.01。
 # 训练/验证划分与 head_v008_yolov8n.yaml、datasets/head/yolo_data.yaml 相同。
-# 其余配方保持本仓库原设定：MuSGD、mosaic=1.0、batch=48、无 HSV/翻转。
+# Mosaic 之后按官方 RandomPerspective 收到 640，并打开 HSV 与左右翻转。
+# 优化器仍用 MuSGD。warmup_bias_lr=0.1。batch=32，nbs=64，梯度累积 2 步。
 # 预训练 yolov8n.pt 首层是 3 通道，可完整载入；分类头 nc=80→1 仍跳过。
 #
 # 用法（在 src/train 下）：
@@ -15,7 +16,7 @@ trainer:
   precision: 16-mixed
   deterministic: false
   benchmark: true
-  accumulate_grad_batches: 1
+  accumulate_grad_batches: 2
   callbacks:
     - class_path: lovely_deep_learning.callback.ema.ModelEMACallback
       init_args:
@@ -85,22 +86,23 @@ data:
     map_class_id_to_class_name: {0: head}
     norm_mean: null
     norm_std: null
-    batch_size: 48
+    batch_size: 32
     num_workers: 8
-    # mosaic 是拼图概率。拼图在训练集 Dataset 内完成，下面的变换只处理拼完的一张图。
+    # mosaic 是拼图概率。yolo_train_aug 打开后，拼图结果按官方仿射收到 mosaic_size，不再整图 Resize。
     mosaic: 1.0
     mosaic_buffer_sampling: true
     mosaic_size: 640
+    yolo_train_aug: true
+    yolo_scale: 0.5
+    yolo_translate: 0.1
+    yolo_hsv_h: 0.015
+    yolo_hsv_s: 0.7
+    yolo_hsv_v: 0.4
+    yolo_fliplr: 0.5
     channels: 3
     stack_train_images: true
     pack_train_targets: true
-    transform_train:
-      class_path: torchvision.transforms.v2.Compose
-      init_args:
-        transforms:
-          - class_path: torchvision.transforms.v2.Resize
-            init_args:
-              size: [640, 640]
+    transform_train: null
     transform_val:
       class_path: lovely_deep_learning.transforms.letterbox.LetterBox
       init_args:
@@ -114,7 +116,8 @@ model:
     yolo_param_groups: true
     head_lr_gain: 3.0
     warmup_epochs: 3.0
-    warmup_bias_lr: 0.0
+    nbs: 64
+    warmup_bias_lr: 0.1
     warmup_momentum: 0.8
     lrf: 0.01
     optimizer_cfg:
