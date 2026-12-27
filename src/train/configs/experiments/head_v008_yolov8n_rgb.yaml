@@ -1,7 +1,7 @@
 # RGB 对照实验：与官方 YOLO 训练对齐数据、100 轮和初始学习率 0.01。
 # 训练/验证划分与 head_v008_yolov8n.yaml、datasets/head/yolo_data.yaml 相同。
 # Mosaic 之后按官方 RandomPerspective 收到 640，并打开 HSV 与左右翻转。
-# 优化器仍用 MuSGD。warmup_bias_lr=0.1。batch=32，nbs=64，梯度累积 2 步。
+# 优化器仍用 MuSGD。warmup_bias_lr=0.1，梯度范数裁剪 10。batch=32，nbs=64，梯度累积 2 步。
 # 预训练 yolov8n.pt 首层是 3 通道，可完整载入；分类头 nc=80→1 仍跳过。
 #
 # 用法（在 src/train 下）：
@@ -87,7 +87,8 @@ data:
     norm_mean: null
     norm_std: null
     batch_size: 32
-    num_workers: 8
+    # RGB mosaic 缓冲按 worker 复制。8 个 worker 会把 15GB 内存打满，上次在第 0 轮被 OOM 杀掉。
+    num_workers: 2
     # mosaic 是拼图概率。yolo_train_aug 打开后，拼图结果按官方仿射收到 mosaic_size，不再整图 Resize。
     mosaic: 1.0
     mosaic_buffer_sampling: true
@@ -117,6 +118,7 @@ model:
     head_lr_gain: 3.0
     warmup_epochs: 3.0
     nbs: 64
+    grad_clip_norm: 10.0
     warmup_bias_lr: 0.1
     warmup_momentum: 0.8
     lrf: 0.01

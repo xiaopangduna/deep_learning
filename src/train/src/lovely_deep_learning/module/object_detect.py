@@ -61,6 +61,7 @@ class ObjectDetectModule(BaseModule):
     Methods:
         configure_optimizers: SGD 三组或 MuSGD，线性 lrf 按 epoch 衰减。
         on_train_batch_start: 热身阶段插值学习率和动量。
+        configure_gradient_clipping: YOLO 分组时按官方默认裁剪梯度范数。
         training_step: 记录未缩放的 train_loss，返回值乘梯度累积步数。
         on_validation_start: 独立验证时合并 Conv 与 BN，并同步 channels_last。
         validation_step: 记录 val_loss，并记下 box、cls、dfl。
@@ -76,6 +77,7 @@ class ObjectDetectModule(BaseModule):
         warmup_momentum: 热身起始动量。
         lrf: 线性衰减的最终学习率系数。
         head_lr_gain: 分类头学习率相对基础学习率的倍数。
+        grad_clip_norm: YOLO 分组时默认的梯度范数上限。
 
     Note:
         train_loss 记未缩放值。返回给 Lightning 的 loss 乘 accumulate_grad_batches，
@@ -92,6 +94,7 @@ class ObjectDetectModule(BaseModule):
         lrf: float = 0.01,
         head_lr_gain: float = 3.0,
         nbs: int = 64,
+        grad_clip_norm: float = 10.0,
         **kwargs: Any,
     ) -> None:
         """记下检测侧的参数分组和热身参数。
@@ -104,6 +107,7 @@ class ObjectDetectModule(BaseModule):
             lrf: 线性衰减结束时的学习率系数。
             head_lr_gain: MuSGD 分类头学习率相对基础学习率的倍数。
             nbs: 名义 batch。按官方公式计算梯度累积，并缩放权重衰减。
+            grad_clip_norm: YOLO 分组时的梯度范数上限，官方为 10。0 表示不裁剪。
             **kwargs: 交给 BaseModule，包括 model_cfg、optimizer_cfg、lr_scheduler_cfg、损失、后处理、指标和 channels_last。
         """
         super().__init__(**kwargs)
@@ -114,6 +118,9 @@ class ObjectDetectModule(BaseModule):
         self.lrf = float(lrf)
         self.head_lr_gain = float(head_lr_gain)
         self.nbs = int(nbs)
+        self.grad_clip_norm = float(grad_clip_norm)
+        # 热身会改写参数组里的 momentum，目标值单独保存。
+        self._yolo_momentum: float | None = None
         # configure_optimizers 会按 trainer.max_epochs 重算。这里先按 500 轮占位。
         self._yolo_lf = yolo_linear_lf(500, self.lrf)
 
@@ -140,6 +147,7 @@ class ObjectDetectModule(BaseModule):
         args = dict(parsed.get("init_args") or {})
         lr = float(args.get("lr", 0.01))
         momentum = float(args.get("momentum", 0.937))
+        self._yolo_momentum = momentum
         nesterov = bool(args.get("nesterov", True))
         decay = float(args.get("weight_decay", 5.0e-4))
         decay = self._apply_nbs(decay)
@@ -214,7 +222,30 @@ class ObjectDetectModule(BaseModule):
             lf=self._yolo_lf,
             warmup_bias_lr=self.warmup_bias_lr,
             warmup_momentum=self.warmup_momentum,
-            momentum=float(opt.param_groups[0].get("momentum", 0.937)),
+            momentum=(
+                self._yolo_momentum
+                if self._yolo_momentum is not None
+                else float(opt.param_groups[0].get("momentum", 0.937))
+            ),
+        )
+
+    def configure_gradient_clipping(
+        self,
+        optimizer: torch.optim.Optimizer,
+        gradient_clip_val: int | float | None = None,
+        gradient_clip_algorithm: str | None = None,
+    ) -> None:
+        """YOLO 分组且 Trainer 未指定裁剪时，按 grad_clip_norm 裁剪梯度范数。
+
+        YOLO 损失乘了 batch，梯度范数可达上千。不裁剪时 warmup_bias_lr=0.1 会把分类 bias 推到饱和。
+        """
+        if self.yolo_param_groups and gradient_clip_val is None and self.grad_clip_norm > 0:
+            gradient_clip_val = self.grad_clip_norm
+            gradient_clip_algorithm = "norm"
+        super().configure_gradient_clipping(
+            optimizer,
+            gradient_clip_val=gradient_clip_val,
+            gradient_clip_algorithm=gradient_clip_algorithm,
         )
 
     def training_step(self, batch, batch_idx):

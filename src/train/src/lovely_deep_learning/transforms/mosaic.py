@@ -1,6 +1,6 @@
 """YOLOv8 风格 4 图 Mosaic：长边缩到 ``s`` 后贴到 ``2s×2s`` 画布。
 
-中心点按 ``xc, yc ~ Uniform(-s/2, 2s + s/2)``（即 ``mosaic_border = s/2`` 时的
+中心点按 ``xc, yc ~ Uniform(s/2, 3s/2)``（官方 ``mosaic_border = -s/2`` 时的
 ``uniform(-border, 2s+border)``）。画布填 114；框平移后 clip，丢掉宽或高 ``≤ 1`` 的框。
 
 输入图像为 RGB ``uint8`` ``(H, W, C)``；框为像素 XYXY。
@@ -17,10 +17,10 @@ import numpy as np
 
 
 def sample_mosaic_center(imgsz: int, rng: Any = None) -> tuple[int, int]:
-    """``xc, yc ~ Uniform(-s/2, 2s + s/2)``。"""
+    """``xc, yc ~ Uniform(s/2, 3s/2)``，与官方 ``Mosaic._mosaic4`` 一致。"""
     s = int(imgsz)
-    half = s / 2.0
-    low, high = -half, 2.0 * s + half
+    border = -s // 2
+    low, high = -border, 2 * s + border
     if rng is None:
         xc = int(random.uniform(low, high))
         yc = int(random.uniform(low, high))

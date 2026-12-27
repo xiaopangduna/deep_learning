@@ -21,8 +21,8 @@ def test_sample_mosaic_center_official_interval():
     s = 640
     rng = _RecordRng(0.0)
     sample_mosaic_center(s, rng)
-    assert rng.calls[0] == (-s / 2, 2 * s + s / 2)
-    assert rng.calls[1] == (-s / 2, 2 * s + s / 2)
+    assert rng.calls[0] == (s / 2, 1.5 * s)
+    assert rng.calls[1] == (s / 2, 1.5 * s)
 
 
 def test_mosaic4_canvas_and_clipped_boxes():

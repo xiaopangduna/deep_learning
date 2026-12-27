@@ -141,3 +141,43 @@ def test_musgd_gives_detect_cls_branch_triple_lr_and_steps():
     before = model[0].conv.weight.detach().clone()
     opt.step()
     assert not torch.equal(before, model[0].conv.weight.detach())
+
+
+def test_module_warmup_momentum_reaches_configured_value():
+    from lovely_deep_learning.module.object_detect import ObjectDetectModule
+
+    param = nn.Parameter(torch.zeros(1))
+    opt = torch.optim.SGD([param], lr=0.01, momentum=0.9)
+    opt.param_groups[0]["initial_lr"] = 0.01
+    stub = SimpleNamespace(
+        yolo_param_groups=True,
+        trainer=SimpleNamespace(train_dataloader=[0] * 100, sanity_checking=False),
+        warmup_epochs=1.0,
+        current_epoch=0,
+        optimizers=lambda: opt,
+        _yolo_lf=yolo_linear_lf(10, 0.01),
+        warmup_bias_lr=0.1,
+        warmup_momentum=0.8,
+        _yolo_momentum=0.9,
+    )
+    for i in range(101):
+        ObjectDetectModule.on_train_batch_start(stub, None, i)
+    assert abs(opt.param_groups[0]["momentum"] - 0.9) < 1e-9
+
+
+def test_module_default_gradient_clipping():
+    from lovely_deep_learning.module.object_detect import ObjectDetectModule
+
+    calls = []
+    mod = ObjectDetectModule.__new__(ObjectDetectModule)
+    nn.Module.__init__(mod)
+    mod.yolo_param_groups = True
+    mod.grad_clip_norm = 10.0
+    mod.clip_gradients = lambda opt, gradient_clip_val, gradient_clip_algorithm: calls.append(
+        (gradient_clip_val, gradient_clip_algorithm)
+    )
+    mod.configure_gradient_clipping(None)
+    mod.configure_gradient_clipping(None, gradient_clip_val=5.0, gradient_clip_algorithm="value")
+    mod.yolo_param_groups = False
+    mod.configure_gradient_clipping(None)
+    assert calls == [(10.0, "norm"), (5.0, "value"), (None, None)]
