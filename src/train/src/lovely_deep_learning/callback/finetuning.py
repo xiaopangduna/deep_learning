@@ -23,7 +23,7 @@ from lovely_deep_learning.model.structure_net import StructureNet
 class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
     """先只训练指定层，到指定 epoch 再解冻其余层。
 
-    ``unfreeze_layers`` 是从第 0 轮起保持可训练的 ``StructureNet.layers`` 键。
+    ``unfreeze_layers`` 是相对于 StructureNet.layers 的模块路径，例如 classifier 或 features.0。
     其余层先冻结，到 ``unfreeze_epoch`` 时作为同一个新参数组解冻。新参数组的
     学习率取当时 ``optimizer.param_groups[0]["lr"]``。
 
@@ -120,6 +120,18 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
         if not self._frozen_layers:
             return
         self.freeze([dag.layers[name] for name in self._frozen_layers], train_bn=self._train_bn)
+        # 先冻结父模块，再恢复指定子树，避免遗漏父模块直属参数。
+        for path in self._unfreeze_layers:
+            if "." in path:
+                self.make_trainable(dag.layers.get_submodule(path))
+
+    @override
+    def on_fit_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
+        super().on_fit_start(trainer, pl_module)
+        # Lightning 恢复参数组，但 checkpoint 不保存 requires_grad。
+        if self._did_unfreeze:
+            dag = self._dag(pl_module)
+            self.make_trainable([dag.layers[name] for name in self._frozen_layers])
 
     @override
     def finetune_function(
@@ -146,13 +158,17 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
         dag = self._dag(pl_module)
         modules = [dag.layers[name] for name in self._frozen_layers]
         head_lr = float(optimizer.param_groups[0]["lr"])
-        self.unfreeze_and_add_param_group(
-            modules=modules,
-            optimizer=optimizer,
-            lr=head_lr,
-            initial_denom_lr=10.0,
-            train_bn=True,
-        )
+        self.make_trainable(modules)
+        # 子层和 BN 留在原组。按对象身份去重，数值相同的参数也要分别训练。
+        existing = {id(p) for group in optimizer.param_groups for p in group["params"]}
+        new_params = []
+        for module in modules:
+            for param in module.parameters():
+                if id(param) not in existing:
+                    new_params.append(param)
+                    existing.add(id(param))
+        if new_params:
+            optimizer.add_param_group({"params": new_params, "lr": head_lr})
         self._unfrozen_names = list(self._frozen_layers)
         self._did_unfreeze = True
         new_lr = float(optimizer.param_groups[-1]["lr"])
@@ -178,11 +194,12 @@ class DAGNetMilestoneUnfreezeFinetuning(BaseFinetuning):
         """算出需要先冻结的层名，层名不存在时抛出 ``KeyError``。"""
         all_keys = set(dag.layers.keys())
         keep = set(self._unfreeze_layers)
-        unknown = sorted(keep - all_keys)
+        valid = {name for name, _ in dag.layers.named_modules() if name}
+        unknown = sorted(keep - valid)
         if unknown:
             known = ", ".join(sorted(all_keys))
             raise KeyError(
                 f"Unknown `unfreeze_layers` DAG layer name(s) {unknown!r}. "
-                f"Valid `StructureNet.layers` keys: {known}"
+                f"Use dot-separated paths under these top-level keys: {known}"
             )
         return tuple(sorted(all_keys - keep))
