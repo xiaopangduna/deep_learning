@@ -65,6 +65,33 @@ transformers 系需要已安装的 ``transformers``，本脚本不安装依赖�
         --model yoloe-vp-s \\
         --classes head \\
         --refer-csv datasets/head/v302/BBM08S_head__refer__head.csv
+
+检索记录
+
+2026-12-26，CelebA test。样本表 ``tmp/celeba/test/public_data__celeba_test__head.samples.csv``，
+19809 张图，真值 ``head`` 框 19808 个，1 张图没有框。文本提示都是 ``head``。
+``yoloe-vp-l`` 用 ``tmp/celeba/test/public_data__refer__head.csv`` 的 4 张 LFWA 参考图、4 个框。
+写回按 IoU 0.5 和 FiftyOne 当前真值匹配。召回 = TP / 19808，精确率 = TP / 预测框。
+
+    模型              阈值    预测框   空框图   TP     FN     FP    召回    精确率
+    yoloworld-l       0.25   8        19801   4      19804  4     0.02%   50.0%
+    yoloe-l           0.25   120      19692   65     19743  55    0.33%   54.2%
+    yoloe-vp-l        0.2    12620    9374    7201   12607  5419  36.4%   57.1%
+    florence2-large   无分数  19810    1       13248  6560   6562  66.9%   66.9%
+    gdino-base        0.25   23415    17      14337  5471   9078  72.4%   61.2%
+    owlv2-large       0.1    21442    1321    14320  5488   7122  72.3%   66.8%
+
+不适合这次 ``head`` 检测的模型：
+
+- ``yoloworld-l``、``yoloe-l``：文本 ``head`` 在 CelebA 上分数低于 0.25。前 32 张图上，
+  ``yoloworld-l`` 的 ``head`` 最高分 0.088，``face`` 最高分 0.033，``human face`` 最高分 0.225，
+  都没有过 0.25。``yoloe-l`` 的 ``head`` 最高分 0.127。``person`` 最高分 0.97，32 张都检出，
+  但框的是人，不是头。FP16 和 FP32 结果相同。
+- ``yoloe-vp-l``：视觉提示能检出一部分头，召回 36.4%，9374 张图没有框，不能单独用来标 ``head``。
+
+``florence2-large``、``gdino-base``、``owlv2-large`` 能检出大部分头，召回约 67% 到 72%。
+漏检和误检仍有几千个，后续按预测字段里的 ``eval_fn`` 和 ``eval_fp_*`` 复核。
+
 """
 
 from __future__ import annotations
