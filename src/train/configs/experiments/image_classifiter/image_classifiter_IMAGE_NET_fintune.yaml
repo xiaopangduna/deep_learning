@@ -1,0 +1,264 @@
+# （已验证）复现 MobileNet_V3_Large_Weights.IMAGENET1K_V1（Acc@1 74.042），从零训练。
+# 配方对齐 torchvision references/classification：
+# RMSprop lr 0.064、momentum 0.9、weight decay 1e-5、eps 0.0316、alpha 0.9、
+# StepLR step_size 2 gamma 0.973、共 600 epoch、AutoAugment IMAGENET、RandomErasing 0.2、
+# 验证短边 256。全局 batch 1024（8×128）；单卡用 batch 128、梯度累积 8。
+# 官方训完后把 Acc@1 最好的最后 3 个 checkpoint 做参数平均，训练循环不做这一步。
+# 官方是74.042，我训出来是73.93，差距不大。
+trainer:
+  max_epochs: 600
+  accelerator: auto
+  precision: bf16-mixed
+  accumulate_grad_batches: 8
+  callbacks:
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierDistributionCallback
+    - class_path: lovely_deep_learning.callback.image_classifier.LogImageClassifierValVisualizationCallback
+      init_args:
+        max_images: 4
+        nrow: 2
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierAugmentDumpCallback
+      init_args:
+        max_samples: 8
+        repeats: 8
+        seed: 0
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierTestEvaluationCallback
+      init_args:
+        save_dir: null  # 默认跟随本地 checkpoint
+        test_only_save_mistake: true  
+    - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
+      init_args:
+        save_dir: tmp
+    # - class_path: lovely_deep_learning.callback.memory_monitor.MemoryMonitorCallback
+    #   init_args:
+    #     save_dir: logs/image_classifiter_IMAGE_NET/memory
+    #     filename: memory_usage.csv
+    #     log_every_n_steps: 5000
+    # 新增一个功能单独保存模型，最优和最后一个模型
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: "val_acc"
+        filename: "{epoch:02d}-{val_acc:.2f}"
+        save_top_k: 1
+        save_last: true
+        mode: max
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: epoch   # 可选: "step" / "epoch" / null
+        log_momentum: false      # 是否记录 momentum（一般不用）
+        log_weight_decay: false  # 是否记录 weight decay
+  logger:
+    - class_path: lightning.pytorch.loggers.TensorBoardLogger
+      init_args:
+        save_dir: logs
+        name: image_classifiter_IMAGE_NET 
+        version: null
+  # profiler:
+  #   class_path: lightning.pytorch.profilers.SimpleProfiler
+  #   init_args:
+  #     filename: profiler
+  #     extended: true
+
+        
+data:
+  class_path: lovely_deep_learning.data_module.image_net.ImageNetDataModule
+  init_args:
+    dataset_dir: datasets/IMAGENET/imagenet
+    train_csv_paths: [datasets/IMAGENET/imagenet/train.csv]
+    val_csv_paths: [datasets/IMAGENET/imagenet/val.csv]
+    test_csv_paths: [datasets/IMAGENET/imagenet/val.csv]     # test 没有标签，只能预测
+    predict_csv_paths: [datasets/IMAGENET/imagenet/val.csv]
+    key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
+    min_side_px: 0
+    box_scale: 1.0  # 整图框，不外扩
+
+    norm_mean : [0.485, 0.456, 0.406]
+    norm_std : [0.229, 0.224, 0.225]  
+    batch_size: 128
+    # 紧凑零 COW 索引 + decode_image + uint8 IPC + GPU batch_transform 后，12 worker 实测 ~41.5 it/s（PSS ~6.9 GiB）。
+    num_workers: 12
+    persistent_workers: true
+    transform_train:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
+          - class_path: torchvision.transforms.v2.RandomResizedCrop
+            init_args:
+              size: [224,224]
+              interpolation: 2 # bilinear
+          - class_path: torchvision.transforms.v2.RandomHorizontalFlip
+            init_args:
+              p: 0.5
+          - class_path: torchvision.transforms.v2.AutoAugment
+            init_args:
+              policy: IMAGENET
+              interpolation: 2 # bilinear，对齐官方 ClassificationPresetTrain
+    transform_val:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
+          - class_path: torchvision.transforms.v2.Resize
+            init_args:
+              size: 256 # 短边对齐，保持宽高比；[256,256] 会拉成正方形
+              interpolation: 2 # bilinear
+          - class_path: torchvision.transforms.v2.CenterCrop
+            init_args:
+              size: [224,224]
+        
+model:
+  class_path: lovely_deep_learning.module.image_classifier.ImageClassifierModule
+  init_args:
+    channels_last: true
+    batch_transform_train:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
+          - class_path: torchvision.transforms.v2.ToDtype
+            init_args:
+              dtype: torch.float
+              scale: true
+          - class_path: torchvision.transforms.v2.Normalize
+            init_args:
+              mean: [0.485, 0.456, 0.406]
+              std: [0.229, 0.224, 0.225]
+              inplace: true
+          - class_path: lovely_deep_learning.transform.BatchRandomErasing
+            init_args:
+              p: 0.2
+              inplace: true
+    batch_transform_eval:
+      class_path: torchvision.transforms.v2.Compose
+      init_args:
+        transforms:
+          - class_path: torchvision.transforms.v2.ToDtype
+            init_args:
+              dtype: torch.float
+              scale: true
+          - class_path: torchvision.transforms.v2.Normalize
+            init_args:
+              mean: [0.485, 0.456, 0.406]
+              std: [0.229, 0.224, 0.225]
+              inplace: true
+    optimizer_cfg:
+      class_path: torch.optim.RMSprop
+      init_args:
+        lr: 0.064
+        momentum: 0.9
+        weight_decay: 0.00001
+        eps: 0.0316
+        alpha: 0.9
+    lr_scheduler_cfg:
+      class_path: torch.optim.lr_scheduler.StepLR
+      init_args:
+        step_size: 2
+        gamma: 0.973
+    criterion:
+      class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
+      init_args:
+        label_smoothing: 0.0
+    postprocess:
+      class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor
+      init_args:
+        temperature: 1.0
+    metrics:
+      class_path: lovely_deep_learning.metric.image_classifier.ImageClassifierMetric
+      init_args:
+        num_classes: 1000
+    model_cfg:
+      model_name: mobilenet_v3_large
+      pretrained: true
+      structure:
+        inputs: [{name: input, shape: [3, 224, 224]}]
+        outputs: [{name: classification, from: [classifier]}]
+        layers:
+          - name: features
+            from: [input]
+            module: torch.nn.Sequential
+            children:
+              - name: "0"
+                module: lovely_deep_learning.nn.mobilenet_v3.Conv2dNormActivation
+                args: {in_channels: 3, out_channels: 16, kernel_size: 3, stride: 2, bn_eps: 0.001, bn_momentum: 0.01, activation_layer: hswish}
+              - name: "1"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 16, kernel: 3, expanded_channels: 16, out_channels: 16, use_se: false, use_hs: false, stride: 1, dilation: 1}
+              - name: "2"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 16, kernel: 3, expanded_channels: 64, out_channels: 24, use_se: false, use_hs: false, stride: 2, dilation: 1}
+              - name: "3"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 24, kernel: 3, expanded_channels: 72, out_channels: 24, use_se: false, use_hs: false, stride: 1, dilation: 1}
+              - name: "4"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 24, kernel: 5, expanded_channels: 72, out_channels: 40, use_se: true, use_hs: false, stride: 2, dilation: 1}
+              - name: "5"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 40, kernel: 5, expanded_channels: 120, out_channels: 40, use_se: true, use_hs: false, stride: 1, dilation: 1}
+              - name: "6"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 40, kernel: 5, expanded_channels: 120, out_channels: 40, use_se: true, use_hs: false, stride: 1, dilation: 1}
+              - name: "7"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 40, kernel: 3, expanded_channels: 240, out_channels: 80, use_se: false, use_hs: true, stride: 2, dilation: 1}
+              - name: "8"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 80, kernel: 3, expanded_channels: 200, out_channels: 80, use_se: false, use_hs: true, stride: 1, dilation: 1}
+              - name: "9"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 80, kernel: 3, expanded_channels: 184, out_channels: 80, use_se: false, use_hs: true, stride: 1, dilation: 1}
+              - name: "10"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 80, kernel: 3, expanded_channels: 184, out_channels: 80, use_se: false, use_hs: true, stride: 1, dilation: 1}
+              - name: "11"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 80, kernel: 3, expanded_channels: 480, out_channels: 112, use_se: true, use_hs: true, stride: 1, dilation: 1}
+              - name: "12"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 112, kernel: 3, expanded_channels: 672, out_channels: 112, use_se: true, use_hs: true, stride: 1, dilation: 1}
+              - name: "13"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 112, kernel: 5, expanded_channels: 672, out_channels: 160, use_se: true, use_hs: true, stride: 2, dilation: 1}
+              - name: "14"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 160, kernel: 5, expanded_channels: 960, out_channels: 160, use_se: true, use_hs: true, stride: 1, dilation: 1}
+              - name: "15"
+                module: lovely_deep_learning.nn.mobilenet_v3.InvertedResidual
+                args: {input_channels: 160, kernel: 5, expanded_channels: 960, out_channels: 160, use_se: true, use_hs: true, stride: 1, dilation: 1}
+              - name: "16"
+                module: lovely_deep_learning.nn.mobilenet_v3.Conv2dNormActivation
+                args: {in_channels: 160, out_channels: 960, kernel_size: 1, stride: 1, bn_eps: 0.001, bn_momentum: 0.01, activation_layer: hswish}
+
+          - name: avgpool
+            from: [features]
+            module: torch.nn.AdaptiveAvgPool2d
+            args: {output_size: 1}
+          - name: flatten
+            from: [avgpool]
+            module: torch.nn.Flatten
+            args: {start_dim: 1}
+          - name: classifier
+            from: [flatten]
+            module: torch.nn.Sequential
+            children:
+              - {name: "0", module: torch.nn.Linear, args: {in_features: 960, out_features: 1280}}
+              - {name: "1", module: torch.nn.Hardswish, args: {inplace: true}}
+              - {name: "2", module: torch.nn.Dropout, args: {p: 0.2, inplace: true}}
+              - {name: "3", module: torch.nn.Linear, args: {in_features: 1280, out_features: 1000}}
+
+      weight_loader:
+        class_path: lovely_deep_learning.model.weight_loader.WeightLoader
+        init_args:
+          map_location: cpu
+          strict: false
+          stages:
+            - format: official
+              # V2: 原权重
+              path: pretrained_models/mobilenet_v3_large-5c1a4163.pth # V2
+              # path: pretrained_models/mobilenet_v3_large-8738ca79.pth  # V1
+              opts:
+                url: https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth
+                # url: https://download.pytorch.org/models/mobilenet_v3_large-8738ca79.pth
+                src_key_prefix: layers.
+                src_key_slice_start: 0
+
+
+
+

@@ -46,7 +46,7 @@ trainer:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
         save_dir: logs
-        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v0.1.1_freeze10
+        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler
@@ -65,7 +65,9 @@ data:
     val_csv_paths: 
       - datasets/head-eye_open/v302_boxes/test_v302.csv
     test_csv_paths:
-      - datasets/head-eye_open/v302_boxes/test_v302.csv
+      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v303__head__eye_open.csv
+      # - datasets/head-eye_open/v302_boxes/test_v302.csv
+      # - datasets/head-eye_open/v302_boxes/train.csv
     predict_csv_paths: 
       - datasets/head-eye_open/v302_boxes/test_v302.csv
     key_map : {"img_path": "path_img", "class_name": "label_tag", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
@@ -80,8 +82,8 @@ data:
     # 暂不使用 mean/std 标准化，仅 ToDtype(scale=true) 除以 255 到 [0,1]
     # norm_mean : [0.449]  # 单通道；须与 transform 中 Normalize 一致（ImageNet RGB 均值近似）
     # norm_std : [0.226]  # 单通道；须与 transform 中 Normalize 一致
-    batch_size: 64
-    num_workers: 8  # nproc 查看cpu核心数;先单核找到最大的batch_size，然后batch_size减少，提高num_workers,num_workers可以先用一半的cpu核心数
+    batch_size: 128
+    num_workers: 12  # nproc 查看cpu核心数;先单核找到最大的batch_size，然后batch_size减少，提高num_workers,num_workers可以先用一半的cpu核心数
     transform_train:
       class_path: torchvision.transforms.v2.Compose
       init_args:

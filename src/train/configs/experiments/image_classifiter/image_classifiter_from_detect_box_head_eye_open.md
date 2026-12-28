@@ -20,11 +20,11 @@ out_dir="$PROJECT_ROOT/src/deep_learning/src/train/datasets/head-eye_open/v302_b
 label_tags=head-eye_open_0,head-eye_open_1,head-eye_open_2
 
 uv run python scripts/export_boxes_to_csv.py \
-  --dataset BBM08S_head --out-dir "$out_dir" --name train \
+  --dataset BBM08S_head --out-dir "$out_dir" \
   --sample-tags train --labels head --label-tags "$label_tags"
 
 uv run python scripts/export_boxes_to_csv.py \
-  --dataset BBM08S_head --out-dir "$out_dir" --name test_v302 \
+  --dataset BBM08S_head --out-dir "$out_dir" \
   --sample-tags test_v302 --labels head --label-tags "$label_tags"
 ```
 
