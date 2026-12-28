@@ -376,18 +376,28 @@ def render_confusion_matrix_rgb(
     import seaborn as sns
 
     num_classes = len(class_names)
-    fig, ax = plt.subplots(
-        figsize=(max(6.0, 0.9 * num_classes + 2), max(5.0, 0.9 * num_classes + 2))
-    )
-    sns.heatmap(
-        counts,
-        annot=True,
-        fmt="d",
-        cmap="Blues",
-        xticklabels=class_names,
-        yticklabels=class_names,
-        ax=ax,
-    )
+    if num_classes > 20:
+        # 大类别矩阵用单张栅格图，避免逐格创建文本对象。
+        fig, ax = plt.subplots(figsize=(12, 12))
+        image = ax.imshow(counts, cmap="Blues", interpolation="nearest")
+        fig.colorbar(image, ax=ax, shrink=0.8)
+        ticks = np.linspace(0, num_classes - 1, 12, dtype=int)
+        labels = [class_names[index] for index in ticks]
+        ax.set_xticks(ticks, labels, rotation=90)
+        ax.set_yticks(ticks, labels)
+    else:
+        fig, ax = plt.subplots(
+            figsize=(max(6.0, 0.9 * num_classes + 2), max(5.0, 0.9 * num_classes + 2))
+        )
+        sns.heatmap(
+            counts,
+            annot=True,
+            fmt="d",
+            cmap="Blues",
+            xticklabels=class_names,
+            yticklabels=class_names,
+            ax=ax,
+        )
     ax.set_xlabel("Predicted")
     ax.set_ylabel("True")
     ax.set_title("Confusion matrix")

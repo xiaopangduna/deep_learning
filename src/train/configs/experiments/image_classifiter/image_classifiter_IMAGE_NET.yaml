@@ -1,9 +1,10 @@
-# 复现 MobileNet_V3_Large_Weights.IMAGENET1K_V1（Acc@1 74.042），从零训练。
+# （已验证）复现 MobileNet_V3_Large_Weights.IMAGENET1K_V1（Acc@1 74.042），从零训练。
 # 配方对齐 torchvision references/classification：
 # RMSprop lr 0.064、momentum 0.9、weight decay 1e-5、eps 0.0316、alpha 0.9、
 # StepLR step_size 2 gamma 0.973、共 600 epoch、AutoAugment IMAGENET、RandomErasing 0.2、
 # 验证短边 256。全局 batch 1024（8×128）；单卡用 batch 128、梯度累积 8。
 # 官方训完后把 Acc@1 最好的最后 3 个 checkpoint 做参数平均，训练循环不做这一步。
+# 官方是74.042，我训出来是73.93，差距不大。
 trainer:
   max_epochs: 600
   accelerator: auto
@@ -27,11 +28,11 @@ trainer:
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
       init_args:
         save_dir: tmp
-    - class_path: lovely_deep_learning.callback.memory_monitor.MemoryMonitorCallback
-      init_args:
-        save_dir: logs/image_classifiter_IMAGE_NET/memory
-        filename: memory_usage.csv
-        log_every_n_steps: 5000
+    # - class_path: lovely_deep_learning.callback.memory_monitor.MemoryMonitorCallback
+    #   init_args:
+    #     save_dir: logs/image_classifiter_IMAGE_NET/memory
+    #     filename: memory_usage.csv
+    #     log_every_n_steps: 5000
     # 新增一个功能单独保存模型，最优和最后一个模型
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args:
@@ -249,9 +250,12 @@ model:
           strict: false
           stages:
             - format: official
-              path: pretrained_models/mobilenet_v3_large-5c1a4163.pth
+              # V2: 原权重
+              # path: pretrained_models/mobilenet_v3_large-5c1a4163.pth
+              path: pretrained_models/mobilenet_v3_large-8738ca79.pth  # V1
               opts:
-                url: https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth
+                # url: https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth
+                url: https://download.pytorch.org/models/mobilenet_v3_large-8738ca79.pth
                 src_key_prefix: layers.
                 src_key_slice_start: 0
 

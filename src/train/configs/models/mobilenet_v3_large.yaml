@@ -7,8 +7,10 @@ weight_loader:
     strict: false
     stages:
       - format: official
-        path: pretrained_models/mobilenet_v3_large-5c1a4163.pth
+        # path: pretrained_models/mobilenet_v3_large-8738ca79.pth  # V1
+        path: pretrained_models/mobilenet_v3_large-5c1a4163.pth  # V2
         opts:
+          # url: https://download.pytorch.org/models/mobilenet_v3_large-8738ca79.pth
           url: https://download.pytorch.org/models/mobilenet_v3_large-5c1a4163.pth
           src_key_prefix: layers.
           src_key_slice_start: 0
