@@ -52,18 +52,18 @@ transformers 系需要已安装的 ``transformers``，本脚本不安装依赖�
 
 示例::
 
-    uv run python scripts/prelabel_yolo.py \\
-        --csv datasets/head/v302/BBM08S_head__train.samples.csv \\
-        --out datasets/head/v302/prelabel_owlv2-base.csv \\
-        --model owlv2-base \\
-        --classes head \\
-        --conf 0.1
+uv run python scripts/prelabel_yolo.py \
+    --csv datasets/head/v302/BBM08S_head__train.samples.csv \
+    --out datasets/head/v302/prelabel_owlv2-base.csv \
+    --model owlv2-base \
+    --classes head \
+    --conf 0.1
 
-    uv run python scripts/prelabel_yolo.py \\
-        --csv datasets/head/v302/BBM08S_head__train.samples.csv \\
-        --out datasets/head/v302/prelabel_yoloe-vp-s.csv \\
-        --model yoloe-vp-s \\
-        --classes head \\
+    uv run python scripts/prelabel_yolo.py \
+        --csv datasets/head/v302/BBM08S_head__train.samples.csv \
+        --out datasets/head/v302/prelabel_yoloe-vp-s.csv \
+        --model yoloe-vp-s \
+        --classes head \
         --refer-csv datasets/head/v302/BBM08S_head__refer__head.csv
 
 检索记录
