@@ -39,15 +39,15 @@ trainer:
     # 冻结训练,随机初始化则不冻结，剪枝后不冻结
     - class_path: lovely_deep_learning.callback.finetuning.DAGNetMilestoneUnfreezeFinetuning
       init_args:
-        unfreeze_layers: ["features.18",["features.0", "classifier"]
+        unfreeze_layers: ["features.18", "classifier"]
         train_bn: true
         unfreeze_epoch: 10
 
   logger:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
-        save_dir: logs
-        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
+        save_dir: logs/head_box_eye_open_classifiter
+        name: mobilenet_v2_v0.1.3
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler

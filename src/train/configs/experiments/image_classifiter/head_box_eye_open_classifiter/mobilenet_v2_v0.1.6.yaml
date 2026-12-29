@@ -45,8 +45,8 @@ trainer:
   logger:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
-        save_dir: logs
-        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
+        save_dir: logs/head_box_eye_open_classifiter
+        name: mobilenet_v2_v0.1.6
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler
@@ -98,17 +98,6 @@ data:
           - class_path: torchvision.transforms.v2.RandomHorizontalFlip
             init_args:
               p: 0.5
-          - class_path: torchvision.transforms.v2.RandomAffine
-            init_args:
-              degrees: 8
-              translate: [0.04, 0.04]
-              scale: [0.95, 1.1]
-              interpolation: 2
-              fill: 114
-          - class_path: torchvision.transforms.v2.ColorJitter
-            init_args:
-              brightness: 0.2
-              contrast: 0.2
           - class_path: torchvision.transforms.v2.Grayscale
             init_args:
               num_output_channels: 1
@@ -160,7 +149,7 @@ model:
     criterion:
       class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
       init_args:
-        label_smoothing: 0.05
+        label_smoothing: 0.0
         weight: [0.70894, 1.696515]  # train.csv 短边 ≥108 px，N/(2 × 各类框数)
     postprocess:
       class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor

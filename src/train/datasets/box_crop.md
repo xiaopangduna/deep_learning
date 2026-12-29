@@ -11,8 +11,8 @@
 
 | 配置 | CSV |
 |------|-----|
-| `configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2.yaml` | YAML 里写的绝对路径，当前指向 `/home/huangwenhua/project/dataset/eye/v302_eye_tmp/` |
-| `configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v3_small_v002.yaml` | `/home/huangwenhua/project/dataset/eye/v302_eye/` |
+| `configs/experiments/image_classifiter/head_box_eye_open_classifiter/mobilenet_v2_v0.0.1.yaml` | `datasets/head-eye_open/v302_eye_cls/` |
+| `configs/experiments/image_classifiter/head_box_eye_open_classifiter/mobilenet_v3_small_v002.yaml` | `/home/huangwenhua/project/dataset/eye/v302_eye/` |
 
 CSV 可以放在 `datasets/` 下，也可以写绝对路径。`path_img` 相对 **该 CSV 所在目录** 解析。
 

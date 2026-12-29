@@ -1,5 +1,7 @@
-# 睁眼与闭眼二分类，前 10 轮冻结骨干卷积，BN 可训练。
-seed_everything: 42
+# 人/车框级分类。CSV 保留全部 COCO 类别；人和车、短边过滤在 Dataset 里做。
+#   python scripts/yolo_to_box_crop_csv.py --train-csv datasets/COCO/train.csv --val-csv datasets/COCO/val.csv --out-dir datasets/COCO_class
+#   python scripts/train.py fit --config configs/experiments/box_crop_person_car_COCO.yaml
+# 模型、损失、指标沿用 ImageClassifierModule。分类头输出 2 类。
 
 trainer:
   max_epochs: 50 # 随机初始化500，微调50
@@ -24,6 +26,13 @@ trainer:
     - class_path: lovely_deep_learning.callback.image_classifier.SaveImageClassifierPredictVisualizationCallback
       init_args:
         save_dir: null
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_loss
+        min_delta: 0.00
+        patience: 10  # 总轮次的 5-10%
+        verbose: true
+        mode: min
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args:
         monitor: "val_acc_macro"
@@ -45,8 +54,8 @@ trainer:
   logger:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
       init_args:
-        save_dir: logs
-        name: image_classifiter_from_detect_box_head_eye_open_mobilenet_v2
+        save_dir: logs/head_box_eye_open_classifiter
+        name: mobilenet_v2_v0.0.1
         version: null
   # profiler:
   #   class_path: lightning.pytorch.profilers.SimpleProfiler
@@ -59,18 +68,18 @@ data:
   class_path: lovely_deep_learning.data_module.image_classifier.ImageClassifierDataModule
   init_args:
     box_scale: 1.0
-    min_side_px: 108
+    min_side_px: 128
     train_csv_paths: 
-      - datasets/head-eye_open/v302_boxes/train.csv
+      - datasets/head-eye_open/v302_eye_cls/train_v302.csv
     val_csv_paths: 
-      - datasets/head-eye_open/v302_boxes/test_v302.csv
-    test_csv_paths:
-      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v303__head__eye_open.csv
-      # - datasets/head-eye_open/v302_boxes/test_v302.csv
-      # - datasets/head-eye_open/v302_boxes/train.csv
+      - datasets/head-eye_open/v302_eye_cls/test_v302.csv
+    test_csv_paths: 
+      # - datasets/head-eye_open/v302_eye_cls/train_v302.csv
+      # - datasets/head-eye_open/v302_eye_cls/test_v302.csv
+      - datasets/head-eye_open/v302_eye_cls/train_2611.csv
     predict_csv_paths: 
-      - datasets/head-eye_open/v302_boxes/test_v302.csv
-    key_map : {"img_path": "path_img", "class_name": "label_tag", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
+      - datasets/head-eye_open/v302_eye_cls/test_v302.csv
+    key_map : {"img_path": "path_img", "class_name": "class_name", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     predict_key_map : {"img_path": "path_img", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     # background_ratio: 1.0 # 背景比例,这个得结合background，如果不设置，则实际没有背景，因为训练集和验证集没有背景，所以需要设置背景比例为1.0，这样在训练集和验证集就会生成背景，然后进行训练和验证。
     # background_iou: 0.3   # 背景与框的IoU阈值,
@@ -82,8 +91,8 @@ data:
     # 暂不使用 mean/std 标准化，仅 ToDtype(scale=true) 除以 255 到 [0,1]
     # norm_mean : [0.449]  # 单通道；须与 transform 中 Normalize 一致（ImageNet RGB 均值近似）
     # norm_std : [0.226]  # 单通道；须与 transform 中 Normalize 一致
-    batch_size: 128
-    num_workers: 12  # nproc 查看cpu核心数;先单核找到最大的batch_size，然后batch_size减少，提高num_workers,num_workers可以先用一半的cpu核心数
+    batch_size: 64
+    num_workers: 8  # nproc 查看cpu核心数;先单核找到最大的batch_size，然后batch_size减少，提高num_workers,num_workers可以先用一半的cpu核心数
     transform_train:
       class_path: torchvision.transforms.v2.Compose
       init_args:
@@ -139,18 +148,17 @@ model:
     optimizer_cfg:
       class_path: torch.optim.RAdam
       init_args:
-        weight_decay: 1.0e-4
-        lr: 1.0e-3 # 随机初始化1e-2,微调1e-2，剪枝
+        lr: 1e-3 # 随机初始化1e-2,微调1e-2，剪枝
     lr_scheduler_cfg:
       class_path: torch.optim.lr_scheduler.CosineAnnealingLR
       init_args:
         T_max: 50  # 一般等于max_epochs
-        eta_min: 1.0e-5 # 随机初始化1e-4,微调1e-4
+        eta_min: 1.0e-4 # 随机初始化1e-4,微调1e-4
     criterion:
       class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
       init_args:
-        label_smoothing: 0.05
-        weight: [0.70894, 1.696515]  # train.csv 短边 ≥108 px，N/(2 × 各类框数)
+        label_smoothing: 0.0
+        weight: [0.358, 0.642]
     postprocess:
       class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor
       init_args:

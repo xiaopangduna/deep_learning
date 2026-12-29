@@ -2,7 +2,7 @@
 """Gray MobileNetV2 calibration preprocess.
 
 Matches training val transform in
-image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v001.yaml:
+configs/experiments/image_classifiter/head_box_eye_open_classifiter/mobilenet_v2_v0.0.1.yaml:
 LetterBox 224 (fill 114, center, scaleup) -> Grayscale(1) -> /255 to [0, 1].
 No mean/std. Output is NHWC (1, H, W, 1), same layout as eyeState_pre.py.
 """

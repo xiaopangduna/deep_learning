@@ -2,8 +2,8 @@
 
 两种模型共用这份操作说明。
 
-- [MobileNetV2](image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v0.1.1.yaml)
-- [MobileNetV3-Small](image_classifiter_from_detect_box_head_eye_open_mobilenet_v3_small_v002.yaml)
+- [MobileNetV2](head_box_eye_open_classifiter/mobilenet_v2_v0.1.1.yaml)
+- [MobileNetV3-Small](head_box_eye_open_classifiter/mobilenet_v3_small_v002.yaml)
 
 FiftyOne 启动和测试产物见[框级分类全流程](../../../docs/box-classification.md)。
 
@@ -53,21 +53,21 @@ class_groups:
 cd "$PROJECT_ROOT/src/deep_learning/src/train"
 
 uv run python scripts/train.py fit \
-  --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v0.1.1.yaml
+  --config configs/experiments/image_classifiter/head_box_eye_open_classifiter/mobilenet_v2_v0.1.1.yaml
 ```
 
 MobileNetV3-Small 换成：
 
 ```bash
 uv run python scripts/train.py fit \
-  --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v3_small_v002.yaml
+  --config configs/experiments/image_classifiter/head_box_eye_open_classifiter/mobilenet_v3_small_v002.yaml
 ```
 
 冒烟测试只跑极少 step，用来确认表、裁剪和训练循环能走通：
 
 ```bash
 uv run python scripts/train.py fit \
-  --config configs/experiments/image_classifiter/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2_v0.1.1.yaml \
+  --config configs/experiments/image_classifiter/head_box_eye_open_classifiter/mobilenet_v2_v0.1.1.yaml \
   --trainer.fast_dev_run true
 ```
 
@@ -77,8 +77,8 @@ uv run python scripts/train.py fit \
 
 ```bash
 uv run python scripts/train.py fit \
-  --config logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/config.yaml \
-  --ckpt_path logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/checkpoints/last.ckpt \
+  --config logs/head_box_eye_open_classifiter/mobilenet_v2_v0.1.1/version_0/config.yaml \
+  --ckpt_path logs/head_box_eye_open_classifiter/mobilenet_v2_v0.1.1/version_0/checkpoints/last.ckpt \
   --trainer.logger.init_args.version 0
 ```
 
@@ -88,8 +88,8 @@ uv run python scripts/train.py fit \
 
 ```bash
 uv run python scripts/train.py test \
-  --config logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/config.yaml \
-  --ckpt_path logs/image_classifiter_from_detect_box_head_eye_open_mobilenet_v2/version_0/checkpoints/last.ckpt
+  --config logs/head_box_eye_open_classifiter/mobilenet_v2_v0.1.1/version_0/config.yaml \
+  --ckpt_path logs/head_box_eye_open_classifiter/mobilenet_v2_v0.1.1/version_0/checkpoints/last.ckpt
 ```
 
 用实际训练生成的 `config.yaml` 和 checkpoint 替换示例路径。回写使用本次测试生成的扩列版 `test_v302.csv`，其中保留原始 `class_id` 并添加 `pred_class_id`。
