@@ -1,3 +1,4 @@
+# 参考 v0.1.1
 # 前 10 轮训练 features.0、分类头及骨干 BN，epoch=10 起全网训练。
 seed_everything: 42
 

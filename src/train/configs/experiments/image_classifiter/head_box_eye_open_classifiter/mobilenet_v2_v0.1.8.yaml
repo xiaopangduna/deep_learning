@@ -1,4 +1,5 @@
-# 睁眼与闭眼二分类，前 10 轮冻结骨干卷积，BN 可训练。
+# 参考 v0.1.2
+# 前 10 轮训练 features.0、分类头及骨干 BN，epoch=10 起全网训练。
 seed_everything: 42
 
 trainer:
@@ -39,8 +40,9 @@ trainer:
     # 冻结训练,随机初始化则不冻结，剪枝后不冻结
     - class_path: lovely_deep_learning.callback.finetuning.DAGNetMilestoneUnfreezeFinetuning
       init_args:
-        unfreeze_layers: ["classifier"]   # 自始可训的层（少）；其余 StructureNet.layers 先冻，到 unfreeze_epoch 一并解冻
-        unfreeze_epoch: 10           # 微调与max_epochs一致,剪枝后不冻结
+        unfreeze_layers: ["features.0", "classifier"]
+        train_bn: true
+        unfreeze_epoch: 10
 
   logger:
     - class_path: lightning.pytorch.loggers.TensorBoardLogger
@@ -60,15 +62,14 @@ data:
   init_args:
     box_scale: 1.0
     min_side_px: 108
-    train_csv_paths: 
+    train_csv_paths:
       - datasets/head-eye_open/v302_boxes/train.csv
-    val_csv_paths: 
+    val_csv_paths:
       - datasets/head-eye_open/v302_boxes/test_v302.csv
     test_csv_paths:
-      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v303__head__eye_open.csv
-      # - datasets/head-eye_open/v302_boxes/test_v302.csv
-      # - datasets/head-eye_open/v302_boxes/train.csv
-    predict_csv_paths: 
+      - datasets/head-eye_open/v302_boxes/test_v302.csv
+      - datasets/head-eye_open/v302_boxes/train.csv
+    predict_csv_paths:
       - datasets/head-eye_open/v302_boxes/test_v302.csv
     key_map : {"img_path": "path_img", "class_name": "label_tag", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
     predict_key_map : {"img_path": "path_img", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
@@ -178,7 +179,7 @@ model:
         init_args:
           map_location: cpu
           strict: false
-          stages: 
+          stages:
             # IMAGENET1K_V2，Acc@1 72.154，验证短边 232
             - format: official
               path: pretrained_models/mobilenet_v2-7ebf99e0.pth
