@@ -132,19 +132,28 @@ def _as_chw_tensor(image: torch.Tensor | np.ndarray) -> torch.Tensor:
 logger = logging.getLogger(__name__)
 
 
-def create_checkpoint_archive(trainer, stage: Literal["test", "predict"]) -> Path | None:
+def checkpoint_root(ckpt: Path) -> Path:
+    return ckpt.parent.parent if ckpt.parent.name == "checkpoints" else ckpt.parent
+
+
+def allocate_archive(ckpt: Path, stage: str) -> Path:
+    folders = {"test": "evaluations", "predict": "predictions", "validate": "validations"}
+    archive = checkpoint_root(ckpt) / folders[stage] / ckpt.stem
+    archive.mkdir(parents=True, exist_ok=True)
+    prefix = datetime.now(timezone.utc).strftime("run_%Y%m%d_%H%M%SZ_")
+    return Path(mkdtemp(prefix=prefix, dir=archive))
+
+
+def create_checkpoint_archive(trainer, stage: Literal["test", "predict", "validate"]) -> Path | None:
     """为本地 checkpoint 创建独立运行目录，并记录权重和数据来源。"""
     ckpt_path = getattr(trainer, "ckpt_path", None)
     if not ckpt_path or "://" in str(ckpt_path):
         return None
     ckpt = Path(ckpt_path).resolve()
-    version_dir = ckpt.parent.parent if ckpt.parent.name == "checkpoints" else ckpt.parent
-    archive = version_dir / ("evaluations" if stage == "test" else "predictions") / ckpt.stem
-    archive.mkdir(parents=True, exist_ok=True)
+    root = getattr(trainer, "checkpoint_run_dir", None) or allocate_archive(ckpt, stage)
     started_at = datetime.now(timezone.utc)
-    prefix = started_at.strftime("run_%Y%m%d_%H%M%SZ_")
-    root = Path(mkdtemp(prefix=prefix, dir=archive))
-    loader = getattr(trainer, f"{stage}_dataloaders", None)
+    split = "val" if stage == "validate" else stage
+    loader = getattr(trainer, f"{split}_dataloaders", None)
     if isinstance(loader, (list, tuple)):
         loader = loader[0] if loader else None
     dataset = getattr(loader, "dataset", None)
@@ -204,7 +213,9 @@ class SaveDirCallback(pl.Callback):
             return self.save_dir
         root = self._configured_save_dir
         if root is None and self._checkpoint_stage is not None:
-            root = create_checkpoint_archive(trainer, self._checkpoint_stage)
+            root = getattr(trainer, "checkpoint_run_dir", None) or create_checkpoint_archive(
+                trainer, self._checkpoint_stage
+            )
         if root is None:
             root = getattr(trainer, "log_dir", None)
             if not root:

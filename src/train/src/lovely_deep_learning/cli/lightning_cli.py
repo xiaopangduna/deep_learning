@@ -2,19 +2,48 @@
 
 from __future__ import annotations
 
+import csv
 import importlib
 import inspect
 import os
 import warnings
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from jsonargparse import Namespace
-from lightning.pytorch.cli import LightningCLI
+from lightning.pytorch import Callback
+from lightning.pytorch.cli import LightningCLI, SaveConfigCallback
+from lightning.pytorch.loggers import CSVLogger
+from lightning.pytorch.loggers.csv_logs import ExperimentWriter
+from lightning.pytorch.utilities.rank_zero import rank_zero_only
 
+from lovely_deep_learning.callback.common import allocate_archive, checkpoint_root, create_checkpoint_archive
 from lovely_deep_learning.cli.trainer import LovelyTrainer
 
 _Mapping = (dict, Namespace)
+
+
+class _ResumeWriter(ExperimentWriter):
+    def _check_log_dir_exists(self):
+        with open(self.metrics_file_path, newline="", encoding="utf-8") as stream:
+            self.metrics_keys = next(csv.reader(stream), [])
+
+
+class _ArchiveManifest(Callback):
+    def _write(self, trainer, stage):
+        if trainer.is_global_zero:
+            create_checkpoint_archive(trainer, stage)
+
+    def on_test_start(self, trainer, pl_module):
+        self._write(trainer, "test")
+
+    def on_predict_start(self, trainer, pl_module):
+        self._write(trainer, "predict")
+
+    def on_validation_start(self, trainer, pl_module):
+        self._write(trainer, "validate")
 
 
 class LovelyLightningCLI(LightningCLI):
@@ -32,11 +61,58 @@ class LovelyLightningCLI(LightningCLI):
         return commands
 
     def before_instantiate_classes(self) -> None:
-        """同一实验目录下的多个 logger 共用一个版本号。单个 logger 仍交给 Lightning。"""
+        """在 logger 创建文件前统一本地 checkpoint 的运行目录。"""
         config = self.config[self.subcommand] if self.subcommand and self.subcommand in self.config else self.config
         trainer = config["trainer"] if isinstance(config, _Mapping) and "trainer" in config else None
-        if isinstance(trainer, _Mapping) and "logger" in trainer:
-            align_logger_versions(trainer["logger"])
+        self.run_dir = None
+        if not isinstance(trainer, _Mapping):
+            return
+        loggers = trainer.get("logger")
+        path = config.get("ckpt_path")
+        if (self.subcommand not in ("fit", "test", "predict", "validate")
+                or not path or not Path(path).is_file() or trainer.get("fast_dev_run")):
+            align_logger_versions(loggers)
+            return
+        ckpt = Path(path).resolve()
+        if self.subcommand == "fit":
+            if ckpt.parent.name != "checkpoints":
+                align_logger_versions(loggers)
+                return
+            self.run_dir = checkpoint_root(ckpt)
+        elif rank_zero_only.rank == 0:
+            self.run_dir = allocate_archive(ckpt, self.subcommand)
+        else:
+            return
+        if loggers is True or loggers is None:
+            loggers = {"class_path": "lightning.pytorch.loggers.TensorBoardLogger", "init_args": {}}
+            trainer["logger"] = loggers
+        if loggers is False or loggers == []:
+            trainer["default_root_dir"] = str(self.run_dir)
+            return
+        for item in loggers if isinstance(loggers, list) else [loggers]:
+            if item["class_path"].split(".")[-1] in ("TensorBoardLogger", "CSVLogger"):
+                args = item["init_args"]
+                args["save_dir"] = str(self.run_dir.parent)
+                args["name"] = ""
+                args["version"] = self.run_dir.name
+                if "sub_dir" in args:
+                    args["sub_dir"] = None
+
+    def instantiate_trainer(self, **kwargs):
+        trainer = super().instantiate_trainer(**kwargs)
+        if self.run_dir is None:
+            return trainer
+        if self.subcommand != "fit":
+            trainer.checkpoint_run_dir = self.run_dir
+            trainer.callbacks.append(_ArchiveManifest())
+            return trainer
+        for callback in trainer.callbacks:
+            if isinstance(callback, SaveConfigCallback):
+                callback.config_filename = f"config_resume_{uuid4().hex[:12]}.yaml"
+        for logger in trainer.loggers:
+            if isinstance(logger, CSVLogger) and (self.run_dir / "metrics.csv").is_file():
+                logger._experiment = _ResumeWriter(str(self.run_dir))
+        return trainer
 
 
 def align_logger_versions(logger_config: Any) -> None:
