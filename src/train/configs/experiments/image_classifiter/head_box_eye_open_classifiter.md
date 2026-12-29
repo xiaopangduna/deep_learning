@@ -19,13 +19,18 @@ cd "$PROJECT_ROOT/src/data_management"
 out_dir="$PROJECT_ROOT/src/deep_learning/src/train/datasets/head-eye_open/v302_boxes"
 label_tags=head-eye_open_0,head-eye_open_1,head-eye_open_2
 
+# train
 uv run python scripts/export_boxes_to_csv.py \
   --dataset BBM08S_head --out-dir "$out_dir" \
   --sample-tags train --labels head --label-tags "$label_tags"
-
+# test_v302
 uv run python scripts/export_boxes_to_csv.py \
   --dataset BBM08S_head --out-dir "$out_dir" \
   --sample-tags test_v302 --labels head --label-tags "$label_tags"
+# test_303 均衡开眼和闭眼数量5000：5000
+uv run python scripts/export_boxes_to_csv.py \
+  --dataset BBM08S_head --out-dir "$out_dir" \
+  --sample-tags test_v303 --labels head --label-tags "$label_tags"
 ```
 
 两次导出使用相同的 `--label-tags` 顺序，原始 `class_id` 依次为 `0`（睁眼）、`1`（半睁眼）、`2`（闭眼）。分类使用一框一行的 `train.csv` 和 `test_v302.csv`。每次导出的 `.samples.csv` 是图片清单，`.json` 记录类别映射和统计。移动 CSV 时按新目录重算相对 `path_img`。
@@ -105,6 +110,8 @@ uv run python scripts/update_detection_pred_and_eval_tags_from_box_class_predict
   --classes head-eye_open_0:0,head-eye_open_2:2 \
   --sample-tag eye_v302_pred \
   --dry-run
+# 更新属性
+uv run python scripts/update_label_attributes_from_tags.py   --dataset BBM08S_head   --sample-tags test   --classes head   --fields eye_open   
 ```
 
 将 `--csv` 换成本次测试生成的扩列表路径。`--classes` 按模型输出顺序列出类别，冒号后的数字是导出表中的原始类别 ID。核对匹配数与异常行后，移除 `--dry-run` 执行回写。

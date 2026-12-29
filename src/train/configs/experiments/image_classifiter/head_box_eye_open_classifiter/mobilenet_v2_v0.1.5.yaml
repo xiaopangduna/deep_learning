@@ -63,12 +63,11 @@ data:
     box_scale: 1.0
     min_side_px: 108
     train_csv_paths:
-      - datasets/head-eye_open/v302_boxes/train.csv
+      - datasets/head-eye_open/v302_boxes/BBM08S_head__train__head__eye_open.csv
     val_csv_paths:
-      - datasets/head-eye_open/v302_boxes/test_v302.csv
+      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v303__head__eye_open.csv
     test_csv_paths:
-      - datasets/head-eye_open/v302_boxes/test_v302.csv
-      - datasets/head-eye_open/v302_boxes/train.csv
+      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v303__head__eye_open.csv
     predict_csv_paths:
       - datasets/head-eye_open/v302_boxes/test_v302.csv
     key_map : {"img_path": "path_img", "class_name": "label_tag", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
