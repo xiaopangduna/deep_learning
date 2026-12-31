@@ -31,6 +31,10 @@ uv run python scripts/export_boxes_to_csv.py \
 uv run python scripts/export_boxes_to_csv.py \
   --dataset BBM08S_head --out-dir "$out_dir" \
   --sample-tags test_v303 --labels head --label-tags "$label_tags"
+# test_304 去重，并均衡开眼和闭眼数量5500：5500
+uv run python scripts/export_boxes_to_csv.py \
+  --dataset BBM08S_head --out-dir "$out_dir" \
+  --sample-tags test_v304 --labels head --label-tags "$label_tags"
 ```
 
 两次导出使用相同的 `--label-tags` 顺序，原始 `class_id` 依次为 `0`（睁眼）、`1`（半睁眼）、`2`（闭眼）。分类使用一框一行的 `train.csv` 和 `test_v302.csv`。每次导出的 `.samples.csv` 是图片清单，`.json` 记录类别映射和统计。移动 CSV 时按新目录重算相对 `path_img`。

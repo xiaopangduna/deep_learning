@@ -65,9 +65,10 @@ data:
     train_csv_paths:
       - datasets/head-eye_open/v302_boxes/BBM08S_head__train__head__eye_open.csv
     val_csv_paths:
-      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v303__head__eye_open.csv
+      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v304__head__eye_open.csv
     test_csv_paths:
-      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v303__head__eye_open.csv
+      # - datasets/head-eye_open/v302_boxes/BBM08S_head__train__head__eye_open.csv
+      - datasets/head-eye_open/v302_boxes/BBM08S_head__test_v304__head__eye_open.csv
     predict_csv_paths:
       - datasets/head-eye_open/v302_boxes/test_v302.csv
     key_map : {"img_path": "path_img", "class_name": "label_tag", "class_id": "class_id", "cx": "cx", "cy": "cy", "w": "w", "h": "h", "img_w": "img_w", "img_h": "img_h"}
@@ -149,7 +150,7 @@ model:
       class_path: lovely_deep_learning.loss.image_classifier.ImageClassifierCriterion
       init_args:
         label_smoothing: 0.05
-        weight: [0.70894, 1.696515]  # train.csv 短边 ≥108 px，N/(2 × 各类框数)
+        weight: [0.706, 1.712]  # train.csv 短边 ≥108 px，N/(2 × 各类框数)
     postprocess:
       class_path: lovely_deep_learning.postprocess.image_classifier.ImageClassifierPostProcessor
       init_args:
